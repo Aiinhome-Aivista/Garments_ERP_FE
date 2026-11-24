@@ -121,9 +121,20 @@ export default function Lookup({
   }, [text, open, master, fkey]); // eslint-disable-line
 
   useLayoutEffect(() => {
-    if (open && box.current) {
-      const r = box.current.getBoundingClientRect();
-      setPos({ left: r.left + window.scrollX, top: r.bottom + window.scrollY + 2, width: Math.max(r.width, 240) });
+    const updatePos = () => {
+      if (open && box.current) {
+        const r = box.current.getBoundingClientRect();
+        setPos({ left: r.left + window.scrollX, top: r.bottom + window.scrollY + 2, width: Math.max(r.width, 240) });
+      }
+    };
+    updatePos();
+    if (open) {
+      window.addEventListener("scroll", updatePos, true);
+      window.addEventListener("resize", updatePos);
+      return () => {
+        window.removeEventListener("scroll", updatePos, true);
+        window.removeEventListener("resize", updatePos);
+      };
     }
   }, [open, rows.length, loading]);
 
@@ -174,8 +185,6 @@ export default function Lookup({
           if (!open) {
             if (!rows.length) setLoading(true);
             setOpen(true);
-          } else {
-            setOpen(false);
           }
         }}
         onFocus={(e) => {
@@ -204,7 +213,7 @@ export default function Lookup({
       {open &&
         pos &&
         createPortal(
-          <div className="lk-pop" style={pos} onMouseDown={(e) => e.preventDefault()}>
+          <div className="lk-pop" style={{ ...pos, zIndex: 99999 }} onMouseDown={(e) => e.preventDefault()}>
             {loading && !rows.length ? (
               <div style={{ padding: "10px 12px", display: "flex", flexDirection: "column", gap: "8px" }}>
                 <div className="skeleton" style={{ height: "14px", width: "65%" }} />

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { api } from "../api";
 import Icon from "./Icons";
 import Lookup from "./Lookup";
+import { useApp } from "../store";
 
 export interface MaterialRow {
   id?: number;
@@ -75,6 +76,7 @@ export interface EligibleMaterial {
 }
 
 export default function ProcessBomGrid({ rows = [], onChange, disabled, form }: ProcessBomGridProps) {
+  const { toast } = useApp();
   const [materialOptions, setMaterialOptions] = useState<EligibleMaterial[]>([]);
   const [godownOptions, setGodownOptions] = useState<GodownOption[]>([]);
   const [uomList, setUomList] = useState<UomOption[]>([]);
@@ -159,13 +161,6 @@ export default function ProcessBomGrid({ rows = [], onChange, disabled, form }: 
 
   // Remove a process
   const removeProcess = (pIdx: number) => {
-    const proc = rows[pIdx];
-    const procName = proc.process_id__label || `Process ${pIdx + 1}`;
-    if (proc.materials && proc.materials.length > 0) {
-      if (!confirm(`Are you sure you want to remove "${procName}" and its ${proc.materials.length} material(s)?`)) {
-        return;
-      }
-    }
     const next = rows.filter((_, i) => i !== pIdx).map((p, i) => ({ ...p, seq: i + 1 }));
     onChange(next);
   };
@@ -231,7 +226,7 @@ export default function ProcessBomGrid({ rows = [], onChange, disabled, form }: 
     );
     if (isDuplicate) {
       const existingItem = materialOptions.find((o) => o.id === numId);
-      alert(`The material "${existingItem?.item_name || "Item"}" is already added in this process.\n\nYou cannot add duplicate materials within the same process.`);
+      toast(`The material "${existingItem?.item_name || "Item"}" is already added in this process. Duplicate materials cannot be added within the same process.`, "err");
       return;
     }
 
@@ -412,7 +407,7 @@ export default function ProcessBomGrid({ rows = [], onChange, disabled, form }: 
                       >
                         Components of :
                       </span>
-                      <div style={{ flex: 1, minWidth: 200 }}>
+                      <div style={{ flex: 1, minWidth: 200, maxWidth: 450 }}>
                         <Lookup
                           key={`comp_${pIdx}_${isSelfProduct ? currentProdName : proc.components_of_id}`}
                           master="product"
@@ -434,59 +429,6 @@ export default function ProcessBomGrid({ rows = [], onChange, disabled, form }: 
                           }}
                         />
                       </div>
-                    </div>
-
-                    <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--muted)" }}>
-                      <span style={{ fontWeight: 600, whiteSpace: "nowrap" }}>UOM :</span>
-                      <input
-                        type="number"
-                        step="any"
-                        min="0.0001"
-                        className="n fld-input"
-                        style={{
-                          width: 95,
-                          height: 32,
-                          fontSize: 13,
-                          textAlign: "center",
-                          padding: "2px 8px",
-                          fontWeight: 600,
-                          boxSizing: "border-box",
-                        }}
-                        placeholder="1"
-                        value={proc.unit_qty !== undefined && proc.unit_qty !== null ? proc.unit_qty : (proc.qty ?? "1")}
-                        disabled={disabled}
-                        onChange={(e) => {
-                          const v = e.target.value;
-                          updateProcess(pIdx, { unit_qty: v, qty: v });
-                        }}
-                      />
-                      <select
-                        className="fld-input"
-                        style={{
-                          width: 95,
-                          height: 32,
-                          fontSize: 13,
-                          padding: "2px 8px",
-                          boxSizing: "border-box",
-                        }}
-                        value={proc.uom_id || ""}
-                        disabled={disabled}
-                        onChange={(e) => {
-                          const uid = e.target.value ? Number(e.target.value) : null;
-                          const found = uomList.find((u) => u.id === uid);
-                          updateProcess(pIdx, {
-                            uom_id: uid,
-                            uom_id__label: found?.name || "",
-                          });
-                        }}
-                      >
-                        <option value="">Select UOM…</option>
-                        {uomList.map((u) => (
-                          <option key={u.id} value={u.id}>
-                            {u.name}
-                          </option>
-                        ))}
-                      </select>
                     </div>
                   </div>
                 );
@@ -550,6 +492,11 @@ export default function ProcessBomGrid({ rows = [], onChange, disabled, form }: 
                                   onChange={(e) => onSelectMaterial(pIdx, mIdx, e.target.value)}
                                 >
                                   <option value="">Select Item…</option>
+                                  {mat.material_id && !materialOptions.some((opt) => opt.id === mat.material_id) && (
+                                    <option value={mat.material_id}>
+                                      {mat.material_id__label || `Item #${mat.material_id}`}
+                                    </option>
+                                  )}
                                   {materialOptions.map((opt) => (
                                     <option key={opt.id} value={opt.id}>
                                       {opt.item_name} [{opt.category_name}]
@@ -576,6 +523,11 @@ export default function ProcessBomGrid({ rows = [], onChange, disabled, form }: 
                                 }}
                               >
                                 <option value="">Select Godown…</option>
+                                {mat.godown_id && !godownOptions.some((g) => g.id === mat.godown_id) && (
+                                  <option value={mat.godown_id}>
+                                    {mat.godown_id__label || `Godown #${mat.godown_id}`}
+                                  </option>
+                                )}
                                 {godownOptions.map((g) => (
                                   <option key={g.id} value={g.id}>
                                     {g.name}

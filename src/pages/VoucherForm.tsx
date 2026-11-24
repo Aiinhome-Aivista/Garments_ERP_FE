@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api, fdate, money, qs, qty as fq, today } from "../api";
-import { calcItem, calcTotals, getGstType } from "../lib_calc";
+import { calcItem, calcTotals, getGstType, resolveGstRate } from "../lib_calc";
 import Icon from "../components/Icons";
 import Lookup from "../components/Lookup";
 import { Btn, Skeleton, StitchLoader } from "../components/Loaders";
@@ -10,6 +10,8 @@ import { useApp } from "../store";
 const NUMERIC = ["qty", "rate", "disc_pct", "disc_amt", "gst_rate"];
 const KEEP = [
   "barcode",
+  "batch_no",
+  "enable_batch",
   "godown_id",
   "bin_no",
   "product_id",
@@ -651,6 +653,52 @@ export default function VoucherForm() {
   }>({ type: "idle", message: "" });
   const modalScanRef = useRef<HTMLInputElement | null>(null);
 
+  // Batch Popup Modal State (for outward transactions)
+  const [batchModalRow, setBatchModalRow] = useState<number | null>(null);
+  const [batchList, setBatchList] = useState<Array<{
+    batch_no: string;
+    godown_id: number;
+    godown_name?: string;
+    bin_no?: string;
+    available_qty: number;
+    uom?: string;
+  }>>([]);
+  const [batchLoading, setBatchLoading] = useState(false);
+
+  const openBatchModal = async (rowIndex: number) => {
+    const it = items[rowIndex];
+    if (!it || !it.product_id || !it.enable_batch) return;
+    setBatchModalRow(rowIndex);
+    setBatchLoading(true);
+    try {
+      const gid = it.godown_id ? `&godown_id=${it.godown_id}` : "";
+      const list = await api<any[]>(`/stock/batches?product_id=${it.product_id}${gid}`, { quiet: true });
+      setBatchList(list || []);
+    } catch {
+      setBatchList([]);
+    } finally {
+      setBatchLoading(false);
+    }
+  };
+
+  const selectBatch = (batch: any) => {
+    if (batchModalRow === null) return;
+    const it = items[batchModalRow];
+    const updates: any = {
+      batch_no: batch.batch_no,
+      batch_available_qty: Number(batch.available_qty),
+    };
+    if (!it.godown_id && batch.godown_id) {
+      updates.godown_id = batch.godown_id;
+      updates.godown_id__label = batch.godown_name;
+    }
+    if (!it.bin_no && batch.bin_no) {
+      updates.bin_no = batch.bin_no;
+    }
+    setItem(batchModalRow, updates);
+    setBatchModalRow(null);
+  };
+
   useEffect(() => {
     if (barcodeModalOpen) {
       const timer = setTimeout(() => {
@@ -665,7 +713,7 @@ export default function VoucherForm() {
   const editable = !locked && can(doc!, isNew ? "create" : "edit");
   const src = cfg?.source;
 
-  const blankItem = () => ({ qty: "", rate: "", disc_pct: "", disc_amt: "" });
+  const blankItem = () => ({ qty: "", rate: "", disc_pct: "", disc_amt: "", delivery_date: today() });
 
   const base = useCallback(async () => {
     if (!doc || !cfg) return;
@@ -694,7 +742,7 @@ export default function VoucherForm() {
           setTerms(ttData.terms.map((t) => ({ description: t.description })));
         }
       }
-    } catch (_) {}
+    } catch (_) { }
   }, [doc, cfg]); // eslint-disable-line
 
   const hydrate = (v: any) => {
@@ -703,6 +751,8 @@ export default function VoucherForm() {
     setItems(
       v.items.map((i: any) => ({
         ...i,
+        enable_batch: Boolean(Number(i.enable_batch) || i.enable_batch === true || i.enable_batch === "true") ? 1 : 0,
+        batch_no: i.batch_no || "",
         uom: i.uom,
         uom_id: i.uom_id || i.main_uom_id,
         factor: i.factor || 1,
@@ -723,6 +773,7 @@ export default function VoucherForm() {
           )
             .then((p) => {
               setItem(idx, {
+                enable_batch: p.enable_batch !== undefined ? (p.enable_batch ? 1 : 0) : undefined,
                 has_pricelist: !!p.has_pricelist,
                 available_pricelists: p.available_pricelists || [],
                 available_uoms: p.uoms || [],
@@ -873,13 +924,42 @@ export default function VoucherForm() {
       party_account: row?.ledger_account_id__label,
       party_state: row?.state,
     };
-    if (src && pid !== h.party_id) {
-      setItems([]);
-      setPicked([]);
-      setScannedList([]);
-    }
     setHead(patch);
     pool.current = null;
+
+    if (pid && items.some((it) => it.product_id)) {
+      items.forEach((it, idx) => {
+        if (!it.product_id) return;
+        api<any>(
+          `/pricing/resolve?party_id=${pid}&product_id=${it.product_id}&date=${h?.voucher_date || ""}`,
+          { quiet: true }
+        )
+          .then((p) => {
+            if (!p) return;
+            setItems((rows) =>
+              rows.map((r, j) => {
+                if (j !== idx) return r;
+                const n = { ...r };
+                n.has_pricelist = !!p.has_pricelist;
+                n.available_pricelists = p.available_pricelists || [];
+                n.available_uoms = p.uoms || n.available_uoms || [];
+                n.gst_type = p.gst_type || n.gst_type || "Flat";
+                n.gst_slabs = p.gst_slabs || n.gst_slabs || [];
+                if (doc !== "sales_order" && p.pricelist_id && !n.rate) {
+                  n.pricelist_id = p.pricelist_id;
+                  n.pricelist_id__label = p.pricelist_label;
+                  n.rate = p.rate !== undefined ? p.rate : n.rate;
+                  n.disc_pct = p.disc_pct !== undefined ? p.disc_pct : n.disc_pct;
+                  n.disc_amt = p.disc_amt !== undefined ? p.disc_amt : n.disc_amt;
+                }
+                const calc = calcItem(n);
+                return { ...n, ...calc };
+              })
+            );
+          })
+          .catch(() => { });
+      });
+    }
   };
 
   const chooseProduct = async (i: number, pid: any, row: any) => {
@@ -900,14 +980,26 @@ export default function VoucherForm() {
       return;
     }
     const gstRate = row?.gst_rate !== undefined && row?.gst_rate !== null ? Number(row.gst_rate) : 0;
+    const isBatch = Boolean(Number(row?.enable_batch) || row?.enable_batch === true || row?.enable_batch === "true");
     setItem(i, {
       product_id: pid,
       product_id__label: row.label,
+      enable_batch: isBatch ? 1 : 0,
+      batch_no: isBatch ? (row.batch_no || "") : undefined,
       uom: row.uom_id__label,
       uom_id: row.uom_id,
       factor: 1,
       gst_rate: gstRate,
     });
+    if (isBatch && (cfg?.stock > 0 || doc === "purchase" || doc === "grn")) {
+      setTimeout(() => {
+        const el = document.getElementById(`batch-input-${i}`) as HTMLInputElement;
+        if (el) {
+          el.focus();
+          el.select?.();
+        }
+      }, 150);
+    }
     if (cfg?.stock < 0) {
       api<{ balance: number }>(`/stock/balance?product_id=${pid}`, { quiet: true })
         .then((res) => setItem(i, { stock_qty: Number(res.balance ?? 0) }))
@@ -933,6 +1025,18 @@ export default function VoucherForm() {
             n.uom = p.main_uom_name;
             n.factor = 1;
             n.allow_fraction = p.allow_fraction;
+          }
+          if (p.enable_batch !== undefined) {
+            const batchOn = Boolean(Number(p.enable_batch) || p.enable_batch === true || p.enable_batch === "true");
+            n.enable_batch = batchOn ? 1 : 0;
+            if (batchOn && (cfg?.stock > 0 || doc === "purchase" || doc === "grn")) {
+              setTimeout(() => {
+                const el = document.getElementById(`batch-input-${i}`) as HTMLInputElement;
+                if (el && document.activeElement !== el) {
+                  el.focus();
+                }
+              }, 100);
+            }
           }
           if (doc !== "sales_order" && p.pricelist_id) {
             n.pricelist_id = p.pricelist_id;
@@ -1008,9 +1112,13 @@ export default function VoucherForm() {
   const fromLine = (l: any) => {
     const isChallan = doc === "challan";
     const ordQty = Number(l.take || l.pending_qty || 0);
+    const isBatch = Boolean(Number(l.enable_batch) || l.enable_batch === true || l.enable_batch === "true");
     const n: any = {
       product_id: l.product_id,
       product_id__label: l.item_name,
+      enable_batch: isBatch ? 1 : 0,
+      batch_no: l.batch_no || "",
+      batch_available_qty: l.batch_available_qty !== undefined ? Number(l.batch_available_qty) : undefined,
       stock_qty: l.stock_qty !== undefined ? Number(l.stock_qty) : undefined,
       uom: l.uom,
       uom_id: l.uom_id,
@@ -1031,7 +1139,7 @@ export default function VoucherForm() {
       gst_type: l.gst_type,
       gst_slabs: l.gst_slabs,
       is_manual_gst: false,
-      delivery_date: l.delivery_date,
+      delivery_date: l.delivery_date ? String(l.delivery_date).slice(0, 10) : today(),
       barcode: l.barcode || "",
       godown_id: l.godown_id,
       godown_id__label: l.godown_label,
@@ -1073,6 +1181,19 @@ export default function VoucherForm() {
         });
         return [...cur.filter((r) => r.product_id), ...deduplicated];
       });
+    }
+
+    if (cfg?.stock > 0 || doc === "purchase" || doc === "grn") {
+      setTimeout(() => {
+        const firstBatchIdx = mapped.findIndex((m: any) => m.enable_batch);
+        if (firstBatchIdx !== -1) {
+          const el = document.getElementById(`batch-input-${firstBatchIdx}`) as HTMLInputElement;
+          if (el) {
+            el.focus();
+            el.select?.();
+          }
+        }
+      }, 150);
     }
 
     const newHids = [...new Set(lines.map((l) => l.src_header_id).filter(Boolean))];
@@ -1118,7 +1239,7 @@ export default function VoucherForm() {
             toast(`Auto-populated ${sourceCharges.length} additional charge(s) from Purchase Order`);
           }
         })
-        .catch(() => {});
+        .catch(() => { });
     }
 
     pool.current = null;
@@ -1323,6 +1444,20 @@ export default function VoucherForm() {
 
     toast(`Accepted ${scannedList.length} scans. Item quantities updated!`, "ok");
     setBarcodeModalOpen(false);
+
+    if (doc === "challan") {
+      setTimeout(() => {
+        setItems((curRows) => {
+          const firstMissingIdx = curRows.findIndex(
+            (it) => Boolean(Number(it.enable_batch)) && !it.batch_no && (Number(it.qty) || 0) > 0
+          );
+          if (firstMissingIdx !== -1) {
+            openBatchModal(firstMissingIdx);
+          }
+          return curRows;
+        });
+      }, 250);
+    }
   };
 
   const scan = async (code: string) => {
@@ -1467,6 +1602,13 @@ export default function VoucherForm() {
         scanRef.current.value = "";
         scanRef.current.focus();
       }
+
+      // Display Select Available Batch popup in Packing List if product is batch-enabled and batch not yet selected
+      if (Boolean(Number(targetItem.enable_batch)) && !targetItem.batch_no) {
+        setTimeout(() => {
+          openBatchModal(targetIdx);
+        }, 150);
+      }
       return;
     }
 
@@ -1571,7 +1713,7 @@ export default function VoucherForm() {
         "packing_list_id",
       ].map((k) => [k, h[k] ?? null])
     ),
-    items: items.filter((i) => i.product_id).map((i) => Object.fromEntries(KEEP.map((k) => [k, i[k] ?? null]))),
+    items: items.filter((i) => i.product_id).map((i) => Object.fromEntries(KEEP.map((k) => [k, k === "delivery_date" ? (i[k] ? String(i[k]).slice(0, 10) : today()) : (i[k] ?? null)]))),
     ledgers: ledgers
       .filter((l) => l.ledger_id)
       .map((l, idx) => {
@@ -1641,6 +1783,31 @@ export default function VoucherForm() {
         }
       }
     }
+    // Validate batch for batch-enabled products
+    if (cfg?.stock !== 0 || ["grn", "purchase", "challan", "sales", "purchase_return", "sales_return"].includes(doc)) {
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        if (!it.product_id || !it.enable_batch) continue;
+        const bno = (it.batch_no || "").trim();
+        if (!bno) {
+          toast(
+            `Line ${i + 1} ("${it.product_id__label || "item"}"): Batch Number is required for batch-enabled product.`,
+            "err"
+          );
+          return;
+        }
+        if (cfg?.stock < 0 && it.batch_available_qty !== undefined) {
+          const q = Number(it.qty) || 0;
+          if (q > Number(it.batch_available_qty)) {
+            toast(
+              `Line ${i + 1}: Quantity (${q}) exceeds available quantity (${it.batch_available_qty}) for Batch "${bno}".`,
+              "err"
+            );
+            return;
+          }
+        }
+      }
+    }
     setBusy("save");
     setErr({});
     try {
@@ -1680,7 +1847,7 @@ export default function VoucherForm() {
     }
   };
 
-  const applyGst = async (silent = false) => {
+  const applyGst = async (silent: boolean = false) => {
     if (!silent) setBusy("gst");
     try {
       const validItems = items.filter((i) => i.product_id);
@@ -1741,8 +1908,8 @@ export default function VoucherForm() {
         row.available_uoms && row.available_uoms.length > 0
           ? row.available_uoms
           : row.uom
-          ? [{ uom_id: row.uom_id, name: row.uom, conversion_factor: row.factor || 1, allow_fraction: row.allow_fraction }]
-          : [];
+            ? [{ uom_id: row.uom_id, name: row.uom, conversion_factor: row.factor || 1, allow_fraction: row.allow_fraction }]
+            : [];
       if (off || !row.product_id) {
         return <span className="muted" style={{ padding: "0 8px", fontWeight: 600 }}>{row.uom || "—"}</span>;
       }
@@ -1799,6 +1966,107 @@ export default function VoucherForm() {
           onChange={(e) => setItem(i, { barcode: e.target.value })}
         />
       );
+    if (c === "batch_no") {
+      const isBatch = Boolean(Number(row.enable_batch) || row.enable_batch === true || row.enable_batch === "true");
+      if (!row.product_id || !isBatch) {
+        return <span className="muted" style={{ padding: "0 8px", display: "inline-block", textAlign: "center" }}>—</span>;
+      }
+      const isInward = cfg.stock > 0 || doc === "purchase" || doc === "grn";
+      if (isInward) {
+        return (
+          <input
+            id={`batch-input-${i}`}
+            className="fld-input"
+            style={{
+              width: "100%",
+              padding: "4px 8px",
+              fontSize: 13,
+              fontFamily: "ui-monospace, monospace",
+              fontWeight: 600,
+              border: "1px solid var(--border, #cbd5e1)",
+              borderRadius: "4px",
+              background: off ? "var(--bg-disabled, #f1f5f9)" : "#ffffff",
+              color: "inherit",
+            }}
+            value={row.batch_no || ""}
+            disabled={off}
+            placeholder="Enter Batch No…"
+            onChange={(e) => setItem(i, { batch_no: e.target.value })}
+          />
+        );
+      }
+      if (doc === "sales" || (row.src_item_id && src?.kind === "challan")) {
+        return (
+          <div
+            style={{
+              padding: "4px 8px",
+              fontSize: "13px",
+              fontFamily: "ui-monospace, monospace",
+              fontWeight: 700,
+              color: "var(--denim-900, #0f172a)",
+              background: "rgba(245, 158, 11, 0.08)",
+              border: "1px solid var(--tape, #f59e0b)",
+              borderRadius: "4px",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              whiteSpace: "nowrap",
+              userSelect: "none",
+            }}
+            title="Batch selected in Packing List (Fixed)"
+          >
+            <span>{row.batch_no || "—"}</span>
+            {row.batch_available_qty !== undefined && (
+              <span style={{ fontSize: 11, color: "var(--tape, #d97706)", fontWeight: 600 }}>
+                ({row.batch_available_qty} avail)
+              </span>
+            )}
+          </div>
+        );
+      }
+      return (
+        <div style={{ position: "relative", width: "100%" }}>
+          <button
+            type="button"
+            id={`batch-input-${i}`}
+            disabled={off}
+            onClick={() => !off && openBatchModal(i)}
+            style={{
+              width: "100%",
+              minHeight: "32px",
+              padding: "4px 8px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              background: row.batch_no ? "rgba(245, 158, 11, 0.08)" : "var(--field-bg, #fff)",
+              border: row.batch_no ? "1px solid var(--tape, #f59e0b)" : "1px solid var(--border, #cbd5e1)",
+              borderRadius: "4px",
+              cursor: off ? "not-allowed" : "pointer",
+              fontSize: "13px",
+              fontWeight: 600,
+              color: row.batch_no ? "var(--denim-900, #0f172a)" : "var(--muted, #64748b)",
+              textAlign: "left",
+            }}
+          >
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {row.batch_no ? (
+                <>
+                  <span style={{ fontFamily: "ui-monospace, monospace" }}>{row.batch_no}</span>
+                  {row.batch_available_qty !== undefined && (
+                    <span style={{ fontSize: 11, marginLeft: 6, color: "var(--tape, #d97706)" }}>
+                      ({row.batch_available_qty} avail)
+                    </span>
+                  )}
+                </>
+              ) : (
+                "Select Batch…"
+              )}
+            </span>
+            <Icon name="chevron-down" size={14} style={{ opacity: 0.6, flexShrink: 0 }} />
+          </button>
+        </div>
+      );
+    }
     if (c === "product_id")
       return (
         <Lookup
@@ -1848,7 +2116,7 @@ export default function VoucherForm() {
       return (
         <input
           type="date"
-          value={row[c] ? String(row[c]).slice(0, 10) : ""}
+          value={row[c] ? String(row[c]).slice(0, 10) : (off ? "" : today())}
           disabled={off}
           onChange={(e) => setItem(i, { [c]: e.target.value || null })}
         />
@@ -2390,7 +2658,7 @@ export default function VoucherForm() {
               {
                 ledgers.map((l, i) => {
                   const gstType = getGstType(l);
-                  const isGst = !!gstType;
+                  const isGst = Boolean(gstType || l.tax_type);
                   const calcAmt = totals.ledgers[i]?.amount ?? 0;
                   return (
                     <tr key={i}>
@@ -2430,14 +2698,7 @@ export default function VoucherForm() {
                       </td>
                       <td>
                         {isGst ? (
-                          <input
-                            className="n readonly-locked"
-                            disabled
-                            readOnly
-                            value={money(calcAmt)}
-                            title="Calculated GST Amount from item GST rates"
-                            style={{ backgroundColor: "var(--denim-100, #e1e7f5)", cursor: "not-allowed", fontWeight: 600 }}
-                          />
+                          <span className="muted" style={{ padding: "0 8px", display: "inline-block", textAlign: "center", width: "100%", fontSize: 13 }}>—</span>
                         ) : (
                           <input
                             className="n"
@@ -2454,7 +2715,7 @@ export default function VoucherForm() {
                       </td>
                       <td>
                         {isGst ? (
-                          <span className="muted" style={{ padding: "4px 8px", fontSize: 13 }}>Amount</span>
+                          <span className="muted" style={{ padding: "0 8px", display: "inline-block", textAlign: "center", width: "100%", fontSize: 13 }}>—</span>
                         ) : (
                           <select
                             disabled={!editable}
@@ -2532,79 +2793,79 @@ export default function VoucherForm() {
               icon="receipt"
               busy={busy === "gst"}
               disabled={!h.party_id || !items.some((i) => i.product_id)}
-              onClick={applyGst}
+              onClick={() => applyGst()}
             >
               Apply GST from item rates
             </Btn>
           </div>
         )}
-    </div >
+      </div >
 
-    {
-      [
-      ["Payment terms", pays, setPays, cfg.payment_terms],
-      ["Terms & conditions", terms, setTerms, true],
-      ]
-        .filter((x) => x[3])
-        .map(([title, list, setList]: any) => (
-          <div className="section" key={title}>
-            <div className="sec-head">
-              <h3>{title}</h3>
+      {
+        [
+          ["Payment terms", pays, setPays, cfg.payment_terms],
+          ["Terms & conditions", terms, setTerms, true],
+        ]
+          .filter((x) => x[3])
+          .map(([title, list, setList]: any) => (
+            <div className="section" key={title}>
+              <div className="sec-head">
+                <h3>{title}</h3>
+              </div>
+              <div className="tbl-wrap">
+                <table className="tbl grid-tbl">
+                  <tbody>
+                    {list.map((t: any, i: number) => (
+                      <tr key={i}>
+                        <td className="sl">{i + 1}</td>
+                        <td>
+                          <input
+                            value={t.description}
+                            disabled={!editable}
+                            onChange={(e) =>
+                              setList(list.map((x: any, j: number) => (j === i ? { ...x, description: e.target.value } : x)))
+                            }
+                          />
+                        </td>
+                        <td style={{ width: 40 }}>
+                          {editable && (
+                            <button
+                              type="button"
+                              className="icon-btn del"
+                              onClick={() => setList(list.filter((_: any, j: number) => j !== i))}
+                            >
+                              <Icon name="trash" size={18} />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                    {!list.length && (
+                      <tr>
+                        <td className="muted" style={{ padding: 12 }}>
+                          None.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              {editable && (
+                <button
+                  type="button"
+                  className="btn ghost sm no-print"
+                  style={{ marginTop: 8 }}
+                  onClick={() => setList([...list, { description: "" }])}
+                >
+                  <Icon name="plus" size={16} />
+                  Add line
+                </button>
+              )}
             </div>
-            <div className="tbl-wrap">
-              <table className="tbl grid-tbl">
-                <tbody>
-                  {list.map((t: any, i: number) => (
-                    <tr key={i}>
-                      <td className="sl">{i + 1}</td>
-                      <td>
-                        <input
-                          value={t.description}
-                          disabled={!editable}
-                          onChange={(e) =>
-                            setList(list.map((x: any, j: number) => (j === i ? { ...x, description: e.target.value } : x)))
-                          }
-                        />
-                      </td>
-                      <td style={{ width: 40 }}>
-                        {editable && (
-                          <button
-                            type="button"
-                            className="icon-btn del"
-                            onClick={() => setList(list.filter((_: any, j: number) => j !== i))}
-                          >
-                            <Icon name="trash" size={18} />
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                  {!list.length && (
-                    <tr>
-                      <td className="muted" style={{ padding: 12 }}>
-                        None.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-            {editable && (
-              <button
-                type="button"
-                className="btn ghost sm no-print"
-                style={{ marginTop: 8 }}
-                onClick={() => setList([...list, { description: "" }])}
-              >
-                <Icon name="plus" size={16} />
-                Add line
-              </button>
-            )}
-          </div>
-        ))
-    }
+          ))
+      }
 
-      < div className = "totals" >
+      < div className="totals" >
         <div className="t">
           <span>Total qty</span>
           <b>{fq(totals.total_qty)}</b>
@@ -2624,357 +2885,516 @@ export default function VoucherForm() {
         </div>
       </div >
 
-    { picker && (
-      <SourcePicker
-        doc={doc!}
-        src={src}
-        isOutward={(cfg?.stock || 0) < 0}
-        partyId={h?.party_id}
-        partyLabel={h?.party_id__label}
-        excludeId={id}
-        existingKeys={
-          new Set(
-            items
-              .map((it) => String(it.src_item_id || it.req_item_id || ""))
-              .filter(Boolean)
-          )
-        }
-        onClose={() => setPicker(false)}
-        onPick={onPick}
-      />
-    )
-}
+      {picker && (
+        <SourcePicker
+          doc={doc!}
+          src={src}
+          isOutward={(cfg?.stock || 0) < 0}
+          partyId={h?.party_id}
+          partyLabel={h?.party_id__label}
+          excludeId={id}
+          existingKeys={
+            new Set(
+              items
+                .map((it) => String(it.src_item_id || it.req_item_id || ""))
+                .filter(Boolean)
+            )
+          }
+          onClose={() => setPicker(false)}
+          onPick={onPick}
+        />
+      )
+      }
 
-{
-  barcodeModalOpen && (
-    <div className="veil center" style={{ zIndex: 1000 }}>
-      <div
-        className="modal"
-        style={{
-          width: "min(720px, 95vw)",
-          maxHeight: "88vh",
-          display: "flex",
-          flexDirection: "column",
-        }}
-      >
-        <div className="modal-head" style={{ borderBottom: "2px solid var(--tape)" }}>
-          <Icon name="scan" size={24} style={{ color: "var(--tape)" }} />
-          <div style={{ flex: 1 }}>
-            <h2 style={{ fontSize: 18, margin: 0 }}>Barcode Scanning Verification</h2>
-            <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
-              Scan product barcodes. Scanned counts will be mapped to the items list on clicking ACCEPT.
-            </div>
-          </div>
-          <button
-            className="icon-btn"
-            onClick={() => setBarcodeModalOpen(false)}
-            title="Close"
-          >
-            <Icon name="x" />
-          </button>
-        </div>
-
-        <div className="modal-body" style={{ flex: 1, overflowY: "auto", padding: "16px 20px" }}>
-          {/* Continuous Scanner Input Field */}
-          <div className="scanbar" style={{ margin: "0 0 12px 0", border: "2px solid var(--tape)" }}>
-            <Icon name="scan" size={26} style={{ color: "var(--tape)" }} />
-            <input
-              ref={modalScanRef}
-              autoFocus
-              placeholder="Scan or type a barcode, then press Enter"
-              onKeyDown={handleModalScanKeyDown}
-            />
-          </div>
-
-          {/* Status Banner */}
-          {modalScanStatus.message && (
+      {
+        barcodeModalOpen && (
+          <div className="veil center" style={{ zIndex: 1000 }}>
             <div
-              className={`scan-status-pill scan-status-${modalScanStatus.type || "idle"}`}
-              style={{ marginBottom: 12 }}
+              className="modal"
+              style={{
+                width: "min(720px, 95vw)",
+                maxHeight: "88vh",
+                display: "flex",
+                flexDirection: "column",
+              }}
             >
-              <Icon
-                name={
-                  modalScanStatus.type === "success"
-                    ? "check"
-                    : modalScanStatus.type === "err"
-                      ? "alert"
-                      : "info"
-                }
-                size={16}
-              />
-              <div style={{ flex: 1 }}>
-                <div>{modalScanStatus.message}</div>
-                {modalScanStatus.details && (
-                  <div style={{ fontSize: 11.5, opacity: 0.85, marginTop: 2 }}>
-                    {modalScanStatus.details}
+              <div className="modal-head" style={{ borderBottom: "2px solid var(--tape)" }}>
+                <Icon name="scan" size={24} style={{ color: "var(--tape)" }} />
+                <div style={{ flex: 1 }}>
+                  <h2 style={{ fontSize: 18, margin: 0 }}>Barcode Scanning Verification</h2>
+                  <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
+                    Scan product barcodes. Scanned counts will be mapped to the items list on clicking ACCEPT.
+                  </div>
+                </div>
+                <button
+                  className="icon-btn"
+                  onClick={() => setBarcodeModalOpen(false)}
+                  title="Close"
+                >
+                  <Icon name="x" />
+                </button>
+              </div>
+
+              <div className="modal-body" style={{ flex: 1, overflowY: "auto", padding: "16px 20px" }}>
+                {/* Continuous Scanner Input Field */}
+                <div className="scanbar" style={{ margin: "0 0 12px 0", border: "2px solid var(--tape)" }}>
+                  <Icon name="scan" size={26} style={{ color: "var(--tape)" }} />
+                  <input
+                    ref={modalScanRef}
+                    autoFocus
+                    placeholder="Scan or type a barcode, then press Enter"
+                    onKeyDown={handleModalScanKeyDown}
+                  />
+                </div>
+
+                {/* Status Banner */}
+                {modalScanStatus.message && (
+                  <div
+                    className={`scan-status-pill scan-status-${modalScanStatus.type || "idle"}`}
+                    style={{ marginBottom: 12 }}
+                  >
+                    <Icon
+                      name={
+                        modalScanStatus.type === "success"
+                          ? "check"
+                          : modalScanStatus.type === "err"
+                            ? "alert"
+                            : "info"
+                      }
+                      size={16}
+                    />
+                    <div style={{ flex: 1 }}>
+                      <div>{modalScanStatus.message}</div>
+                      {modalScanStatus.details && (
+                        <div style={{ fontSize: 11.5, opacity: 0.85, marginTop: 2 }}>
+                          {modalScanStatus.details}
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      style={{
+                        background: "none",
+                        border: "none",
+                        cursor: "pointer",
+                        color: "inherit",
+                        padding: 2,
+                        fontWeight: "bold",
+                      }}
+                      onClick={() => setModalScanStatus({ type: "idle", message: "" })}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                )}
+
+                {/* Table matching user's Excel-like screenshot */}
+                <div
+                  style={{
+                    border: "2px solid #eab308",
+                    borderRadius: 6,
+                    overflow: "hidden",
+                    boxShadow: "0 2px 8px rgba(0,0,0,0.06)",
+                  }}
+                >
+                  <table className="tbl" style={{ width: "100%", margin: 0, borderCollapse: "collapse" }}>
+                    <thead>
+                      <tr style={{ background: "#ffff00", color: "#000", fontWeight: 700 }}>
+                        <th
+                          style={{
+                            width: 50,
+                            padding: "10px 12px",
+                            background: "#ffff00",
+                            color: "#000",
+                            borderRight: "1px solid #d4d4d8",
+                            borderBottom: "2px solid #ca8a04",
+                          }}
+                        >
+                          Sl
+                        </th>
+                        <th
+                          style={{
+                            width: 180,
+                            padding: "10px 14px",
+                            background: "#ffff00",
+                            color: "#000",
+                            borderRight: "1px solid #d4d4d8",
+                            borderBottom: "2px solid #ca8a04",
+                            fontFamily: "monospace",
+                            fontSize: 14,
+                          }}
+                        >
+                          Barcode
+                        </th>
+                        <th
+                          style={{
+                            padding: "10px 14px",
+                            background: "#ffff00",
+                            color: "#000",
+                            borderBottom: "2px solid #ca8a04",
+                          }}
+                        >
+                          Item Name
+                        </th>
+                        <th
+                          style={{
+                            width: 60,
+                            textAlign: "center",
+                            padding: "10px 12px",
+                            background: "#ffff00",
+                            color: "#000",
+                            borderBottom: "2px solid #ca8a04",
+                          }}
+                        >
+                          Action
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {scannedList.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={4}
+                            style={{
+                              textAlign: "center",
+                              padding: "32px 16px",
+                              color: "var(--muted)",
+                              background: "#fffbeb",
+                            }}
+                          >
+                            <Icon
+                              name="scan"
+                              size={34}
+                              style={{ opacity: 0.35, display: "block", margin: "0 auto 8px" }}
+                            />
+                            No barcodes scanned yet. Scan or type a barcode above and press Enter.
+                          </td>
+                        </tr>
+                      ) : (
+                        scannedList.map((s, idx) => (
+                          <tr
+                            key={s.id}
+                            style={{
+                              borderBottom: "1px solid #e4e4e7",
+                              background: idx % 2 === 0 ? "#ffffff" : "#fefce8",
+                            }}
+                          >
+                            <td
+                              style={{
+                                padding: "8px 12px",
+                                color: "var(--muted)",
+                                borderRight: "1px solid #e4e4e7",
+                                fontWeight: 500,
+                              }}
+                            >
+                              {idx + 1}
+                            </td>
+                            <td
+                              style={{
+                                padding: "8px 14px",
+                                fontFamily: "monospace",
+                                fontWeight: 700,
+                                fontSize: 14,
+                                color: "var(--denim-950)",
+                                borderRight: "1px solid #e4e4e7",
+                              }}
+                            >
+                              {s.barcode}
+                            </td>
+                            <td style={{ padding: "8px 14px", fontWeight: 600, color: "var(--denim-900)" }}>
+                              {s.item_name}
+                            </td>
+                            <td style={{ padding: "8px 12px", textAlign: "center" }}>
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                style={{ color: "var(--red, #dc2626)", padding: "2px 6px" }}
+                                title="Remove scan"
+                                onClick={() => removeScan(s.id)}
+                              >
+                                <Icon name="trash" size={14} />
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Real-time Summary & Counter */}
+                {scannedList.length > 0 && (
+                  <div
+                    style={{
+                      marginTop: 14,
+                      padding: "10px 14px",
+                      background: "var(--denim-100, #f1f5f9)",
+                      borderRadius: 6,
+                      fontSize: 13,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        fontWeight: 600,
+                        color: "var(--denim-950)",
+                        marginBottom: 6,
+                      }}
+                    >
+                      <span>Total Scanned: {scannedList.length} item(s)</span>
+                      <button
+                        type="button"
+                        style={{
+                          background: "none",
+                          border: "none",
+                          color: "var(--red, #dc2626)",
+                          cursor: "pointer",
+                          fontSize: 12,
+                          fontWeight: 600,
+                        }}
+                        onClick={() => {
+                          setScannedList([]);
+                          setModalScanStatus({ type: "idle", message: "" });
+                        }}
+                      >
+                        Clear all scans
+                      </button>
+                    </div>
+                    <div
+                      style={{
+                        display: "flex",
+                        flexWrap: "wrap",
+                        gap: "6px 12px",
+                        fontSize: 12,
+                        color: "var(--denim-800)",
+                      }}
+                    >
+                      {Array.from(
+                        scannedList
+                          .reduce((m, item) => {
+                            m.set(item.item_name, (m.get(item.item_name) || 0) + 1);
+                            return m;
+                          }, new Map<string, number>())
+                          .entries()
+                      ).map(([name, count]) => (
+                        <span
+                          key={name}
+                          style={{
+                            background: "var(--paper)",
+                            padding: "3px 8px",
+                            borderRadius: 4,
+                            border: "1px solid var(--line)",
+                          }}
+                        >
+                          <b>{name}</b>: {count}
+                        </span>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
-              <button
-                type="button"
-                style={{
-                  background: "none",
-                  border: "none",
-                  cursor: "pointer",
-                  color: "inherit",
-                  padding: 2,
-                  fontWeight: "bold",
-                }}
-                onClick={() => setModalScanStatus({ type: "idle", message: "" })}
-              >
-                ✕
-              </button>
-            </div>
-          )}
 
-          {/* Table matching user's Excel-like screenshot */}
-          <div
-            style={{
-              border: "2px solid #eab308",
-              borderRadius: 6,
-              overflow: "hidden",
-              boxShadow: "0 2px 8px rgba(0,0,0,0.06)",
-            }}
-          >
-            <table className="tbl" style={{ width: "100%", margin: 0, borderCollapse: "collapse" }}>
-              <thead>
-                <tr style={{ background: "#ffff00", color: "#000", fontWeight: 700 }}>
-                  <th
-                    style={{
-                      width: 50,
-                      padding: "10px 12px",
-                      background: "#ffff00",
-                      color: "#000",
-                      borderRight: "1px solid #d4d4d8",
-                      borderBottom: "2px solid #ca8a04",
-                    }}
-                  >
-                    Sl
-                  </th>
-                  <th
-                    style={{
-                      width: 180,
-                      padding: "10px 14px",
-                      background: "#ffff00",
-                      color: "#000",
-                      borderRight: "1px solid #d4d4d8",
-                      borderBottom: "2px solid #ca8a04",
-                      fontFamily: "monospace",
-                      fontSize: 14,
-                    }}
-                  >
-                    Barcode
-                  </th>
-                  <th
-                    style={{
-                      padding: "10px 14px",
-                      background: "#ffff00",
-                      color: "#000",
-                      borderBottom: "2px solid #ca8a04",
-                    }}
-                  >
-                    Item Name
-                  </th>
-                  <th
-                    style={{
-                      width: 60,
-                      textAlign: "center",
-                      padding: "10px 12px",
-                      background: "#ffff00",
-                      color: "#000",
-                      borderBottom: "2px solid #ca8a04",
-                    }}
-                  >
-                    Action
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {scannedList.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={4}
-                      style={{
-                        textAlign: "center",
-                        padding: "32px 16px",
-                        color: "var(--muted)",
-                        background: "#fffbeb",
-                      }}
-                    >
-                      <Icon
-                        name="scan"
-                        size={34}
-                        style={{ opacity: 0.35, display: "block", margin: "0 auto 8px" }}
-                      />
-                      No barcodes scanned yet. Scan or type a barcode above and press Enter.
-                    </td>
-                  </tr>
-                ) : (
-                  scannedList.map((s, idx) => (
-                    <tr
-                      key={s.id}
-                      style={{
-                        borderBottom: "1px solid #e4e4e7",
-                        background: idx % 2 === 0 ? "#ffffff" : "#fefce8",
-                      }}
-                    >
-                      <td
-                        style={{
-                          padding: "8px 12px",
-                          color: "var(--muted)",
-                          borderRight: "1px solid #e4e4e7",
-                          fontWeight: 500,
-                        }}
-                      >
-                        {idx + 1}
-                      </td>
-                      <td
-                        style={{
-                          padding: "8px 14px",
-                          fontFamily: "monospace",
-                          fontWeight: 700,
-                          fontSize: 14,
-                          color: "var(--denim-950)",
-                          borderRight: "1px solid #e4e4e7",
-                        }}
-                      >
-                        {s.barcode}
-                      </td>
-                      <td style={{ padding: "8px 14px", fontWeight: 600, color: "var(--denim-900)" }}>
-                        {s.item_name}
-                      </td>
-                      <td style={{ padding: "8px 12px", textAlign: "center" }}>
-                        <button
-                          type="button"
-                          className="icon-btn"
-                          style={{ color: "var(--red, #dc2626)", padding: "2px 6px" }}
-                          title="Remove scan"
-                          onClick={() => removeScan(s.id)}
-                        >
-                          <Icon name="trash" size={14} />
-                        </button>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Real-time Summary & Counter */}
-          {scannedList.length > 0 && (
-            <div
-              style={{
-                marginTop: 14,
-                padding: "10px 14px",
-                background: "var(--denim-100, #f1f5f9)",
-                borderRadius: 6,
-                fontSize: 13,
-              }}
-            >
+              {/* Modal Footer with ACCEPT Button matching image */}
               <div
+                className="modal-foot"
                 style={{
+                  padding: "14px 20px",
                   display: "flex",
                   justifyContent: "space-between",
-                  fontWeight: 600,
-                  color: "var(--denim-950)",
-                  marginBottom: 6,
+                  alignItems: "center",
+                  background: "var(--paper)",
                 }}
               >
-                <span>Total Scanned: {scannedList.length} item(s)</span>
+                <Btn className="ghost" onClick={() => setBarcodeModalOpen(false)}>
+                  Cancel
+                </Btn>
                 <button
                   type="button"
                   style={{
-                    background: "none",
+                    background: "#ea580c",
+                    color: "#ffffff",
                     border: "none",
-                    color: "var(--red, #dc2626)",
+                    borderRadius: "6px",
+                    padding: "10px 32px",
+                    fontSize: "15px",
+                    fontWeight: 800,
+                    letterSpacing: "0.08em",
                     cursor: "pointer",
-                    fontSize: 12,
-                    fontWeight: 600,
+                    boxShadow: "0 2px 10px rgba(234, 88, 12, 0.4)",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
                   }}
-                  onClick={() => {
-                    setScannedList([]);
-                    setModalScanStatus({ type: "idle", message: "" });
-                  }}
+                  onClick={acceptScannedBarcodes}
                 >
-                  Clear all scans
+                  <Icon name="check" size={18} />
+                  ACCEPT
                 </button>
               </div>
-              <div
-                style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  gap: "6px 12px",
-                  fontSize: 12,
-                  color: "var(--denim-800)",
-                }}
-              >
-                {Array.from(
-                  scannedList
-                    .reduce((m, item) => {
-                      m.set(item.item_name, (m.get(item.item_name) || 0) + 1);
-                      return m;
-                    }, new Map<string, number>())
-                    .entries()
-                ).map(([name, count]) => (
-                  <span
-                    key={name}
-                    style={{
-                      background: "var(--paper)",
-                      padding: "3px 8px",
-                      borderRadius: 4,
-                      border: "1px solid var(--line)",
-                    }}
-                  >
-                    <b>{name}</b>: {count}
-                  </span>
-                ))}
-              </div>
             </div>
-          )}
-        </div>
+          </div>
+        )
+      }
 
-        {/* Modal Footer with ACCEPT Button matching image */}
+      {/* Batch Selection Popup Modal for Outward Transactions */}
+      {batchModalRow !== null && (
         <div
-          className="modal-foot"
+          className="modal-backdrop"
           style={{
-            padding: "14px 20px",
+            position: "fixed",
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            backgroundColor: "rgba(15, 23, 42, 0.6)",
+            backdropFilter: "blur(4px)",
             display: "flex",
-            justifyContent: "space-between",
             alignItems: "center",
-            background: "var(--paper)",
+            justifyContent: "center",
+            zIndex: 99999,
           }}
+          onClick={() => setBatchModalRow(null)}
         >
-          <Btn className="ghost" onClick={() => setBarcodeModalOpen(false)}>
-            Cancel
-          </Btn>
-          <button
-            type="button"
+          <div
             style={{
-              background: "#ea580c",
-              color: "#ffffff",
-              border: "none",
-              borderRadius: "6px",
-              padding: "10px 32px",
-              fontSize: "15px",
-              fontWeight: 800,
-              letterSpacing: "0.08em",
-              cursor: "pointer",
-              boxShadow: "0 2px 10px rgba(234, 88, 12, 0.4)",
+              background: "#ffffff",
+              borderRadius: "12px",
+              width: "560px",
+              maxWidth: "92vw",
+              maxHeight: "85vh",
+              boxShadow: "0 20px 40px -15px rgba(0,0,0,0.3)",
               display: "flex",
-              alignItems: "center",
-              gap: 8,
+              flexDirection: "column",
+              overflow: "hidden",
+              border: "1px solid var(--border, #e2e8f0)",
             }}
-            onClick={acceptScannedBarcodes}
+            onClick={(e) => e.stopPropagation()}
           >
-            <Icon name="check" size={18} />
-            ACCEPT
-          </button>
+            {/* Header */}
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                padding: "16px 20px",
+                borderBottom: "1px solid var(--border, #e2e8f0)",
+                background: "var(--denim-900, #0f172a)",
+                color: "#ffffff",
+              }}
+            >
+              <div>
+                <h3 style={{ margin: 0, fontSize: "16px", fontWeight: 700, color: "#ffffff", display: "flex", alignItems: "center", gap: 8 }}>
+                  <Icon name="box" size={18} style={{ color: "var(--tape, #f59e0b)" }} />
+                  Select Available Batch
+                </h3>
+                <div style={{ fontSize: "12px", color: "#94a3b8", marginTop: "2px" }}>
+                  Product: {items[batchModalRow]?.product_id__label || "Selected Item"}
+                </div>
+              </div>
+              <button
+                className="icon-btn"
+                style={{ color: "#ffffff" }}
+                onClick={() => setBatchModalRow(null)}
+                title="Close"
+              >
+                <Icon name="x" size={18} />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div style={{ padding: "16px 20px", overflowY: "auto", flex: 1 }}>
+              {batchLoading ? (
+                <div style={{ padding: "40px", textAlign: "center", color: "var(--muted)" }}>
+                  <StitchLoader label="Loading available batches…" />
+                </div>
+              ) : batchList.length === 0 ? (
+                <div style={{ padding: "40px 20px", textAlign: "center", color: "var(--muted)" }}>
+                  <Icon name="alert-circle" size={32} style={{ color: "#ef4444", marginBottom: 8, display: "inline-block" }} />
+                  <div style={{ fontWeight: 600, fontSize: "15px", color: "var(--ink)" }}>No Available Batches Found</div>
+                  <div style={{ fontSize: "13px", marginTop: 4 }}>
+                    There are no batches with positive stock for this product in the selected location.
+                  </div>
+                </div>
+              ) : (
+                <div style={{ border: "1px solid var(--border, #e2e8f0)", borderRadius: "8px", overflow: "hidden" }}>
+                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
+                    <thead>
+                      <tr style={{ background: "var(--slate-50, #f8fafc)", borderBottom: "1px solid var(--border, #e2e8f0)", textAlign: "left" }}>
+                        <th style={{ padding: "10px 14px", fontWeight: 700 }}>Batch Number</th>
+                        <th style={{ padding: "10px 14px", fontWeight: 700 }}>Godown / Location</th>
+                        <th style={{ padding: "10px 14px", fontWeight: 700, textAlign: "right" }}>Available Qty</th>
+                        <th style={{ padding: "10px 14px", fontWeight: 700, textAlign: "center", width: "90px" }}>Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {batchList.map((b, idx) => (
+                        <tr
+                          key={idx}
+                          style={{
+                            borderBottom: idx === batchList.length - 1 ? "none" : "1px solid var(--border, #e2e8f0)",
+                            background: items[batchModalRow]?.batch_no === b.batch_no ? "rgba(245, 158, 11, 0.08)" : "transparent",
+                            cursor: "pointer",
+                            transition: "background 0.15s",
+                          }}
+                          onClick={() => selectBatch(b)}
+                        >
+                          <td style={{ padding: "10px 14px", fontWeight: 700, fontFamily: "ui-monospace, monospace" }}>
+                            {b.batch_no}
+                          </td>
+                          <td style={{ padding: "10px 14px", color: "var(--muted, #64748b)" }}>
+                            {b.godown_name || "—"} {b.bin_no ? `(Bin: ${b.bin_no})` : ""}
+                          </td>
+                          <td style={{ padding: "10px 14px", fontWeight: 700, textAlign: "right", color: "var(--tape, #d97706)" }}>
+                            {b.available_qty} {b.uom || ""}
+                          </td>
+                          <td style={{ padding: "8px 12px", textAlign: "center" }}>
+                            <button
+                              type="button"
+                              className="btn sm"
+                              style={{
+                                background: "var(--tape, #f59e0b)",
+                                color: "#ffffff",
+                                border: "none",
+                                borderRadius: "4px",
+                                padding: "4px 10px",
+                                fontWeight: 700,
+                                cursor: "pointer",
+                                fontSize: "12px",
+                              }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                selectBatch(b);
+                              }}
+                            >
+                              Select
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div
+              style={{
+                padding: "12px 20px",
+                borderTop: "1px solid var(--border, #e2e8f0)",
+                background: "var(--slate-50, #f8fafc)",
+                display: "flex",
+                justifyContent: "flex-end",
+              }}
+            >
+              <Btn className="ghost" onClick={() => setBatchModalRow(null)}>
+                Close
+              </Btn>
+            </div>
+          </div>
         </div>
-      </div>
-    </div>
-  )
-}
+      )}
     </>
   );
 }
