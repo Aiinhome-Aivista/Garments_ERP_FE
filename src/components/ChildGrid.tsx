@@ -1,6 +1,7 @@
 import { showIf, Input, FieldDef } from "./Field";
 import Icon from "./Icons";
 import ProcessBomGrid from "./ProcessBomGrid";
+import { useApp } from "../store";
 
 export interface ChildGridDef {
   key?: string;
@@ -19,6 +20,7 @@ export interface ChildGridProps {
 
 /** Editable grid for a master's child table (BOM, discount structure, terms…). */
 export default function ChildGrid({ def, rows, onChange, form, disabled, errors = {} }: ChildGridProps) {
+  const { toast } = useApp();
   const cols = def.fields;
   const set = (i: number, patch: any) => onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const blank = () => Object.fromEntries(def.fields.filter((f) => "default" in f).map((f) => [f.name, f.default]));
@@ -170,11 +172,11 @@ export default function ChildGrid({ def, rows, onChange, form, disabled, errors 
                           invalid={!!errors[`${i}.uom_id`]}
                           onChange={(v: any, rowObj: any) => {
                             if (v && form?.uom_id && String(v) === String(form.uom_id)) {
-                              alert(`Alternate UOM cannot be the same as Main UOM (${mainUomLabel})`);
+                              toast(`Alternate UOM cannot be the same as Main UOM (${mainUomLabel})`, "err");
                               return;
                             }
                             if (v && rows.some((x, idx) => idx !== i && String(x.uom_id) === String(v))) {
-                              alert("This Alternate UOM is already added for this item.");
+                              toast("This Alternate UOM is already added for this item.", "err");
                               return;
                             }
                             set(i, { uom_id: v, uom_id__label: rowObj ? rowObj.label : undefined });
@@ -242,7 +244,7 @@ export default function ChildGrid({ def, rows, onChange, form, disabled, errors 
             style={{ marginTop: 8 }}
             onClick={() => {
               if (!form?.uom_id) {
-                alert("Please select the Main UOM first.");
+                toast("Please select the Main UOM first.", "warn");
                 return;
               }
               onChange([...rows, { uom_id: null, conversion_factor: 1 }]);
