@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useParams } from "react-router-dom";
 import { api, qs } from "../api";
 import ChildGrid from "../components/ChildGrid";
+import MultiProductCreator from "../components/MultiProductCreator";
 import { Field, FieldDef, showIf } from "../components/Field";
 import Icon from "../components/Icons";
 import Lookup from "../components/Lookup";
@@ -36,6 +37,31 @@ function MasterForm({ def, id, readOnly = false, onClose, onSaved }: MasterFormP
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Record<string, string>>({});
   const editable = !readOnly && can(def.key, id ? "edit" : "create");
+
+  const isProduct = def.key === "product";
+  const currentProductType = form?.product_type || "Finished";
+  const isOthers = currentProductType === "Others";
+
+  const formFields = useMemo(() => {
+    return def.fields.map((f) => {
+      if (isProduct) {
+        if (f.name === "name") {
+          return {
+            ...f,
+            required: isOthers,
+            disabled: !isOthers,
+          };
+        }
+        if (f.name === "item_name") {
+          return {
+            ...f,
+            required: true,
+          };
+        }
+      }
+      return f;
+    });
+  }, [def.fields, isProduct, isOthers]);
 
   useEffect(() => {
     if (id)
@@ -73,7 +99,7 @@ function MasterForm({ def, id, readOnly = false, onClose, onSaved }: MasterFormP
               setForm((prev: any) => ({ ...prev, bom_no: res.next_no }));
             }
           })
-          .catch(() => {});
+          .catch(() => { });
       }
     }
   }, [id, def.key]); // eslint-disable-line
@@ -151,7 +177,7 @@ function MasterForm({ def, id, readOnly = false, onClose, onSaved }: MasterFormP
 
     // Validate required fields
     const reqErrors: Record<string, string> = {};
-    for (const f of def.fields) {
+    for (const f of formFields) {
       if (f.required && (form[f.name] === undefined || form[f.name] === null || String(form[f.name]).trim() === "")) {
         reqErrors[f.name] = `${f.label} is required`;
       }
@@ -289,7 +315,7 @@ function MasterForm({ def, id, readOnly = false, onClose, onSaved }: MasterFormP
             <>
               <div className="card">
                 <div className="grid">
-                  {def.fields.map((f) => (
+                  {formFields.map((f) => (
                     <Field key={f.name} f={f} form={form} setForm={setForm} error={err[f.name]} disabled={!editable} clearError={() => {
                       if (err[f.name]) {
                         setErr((e) => {
@@ -364,6 +390,23 @@ export default function MasterList() {
     if (!rawDef) return undefined;
     if (rawDef.key === "product") {
       let fields = [...rawDef.fields];
+      if (!fields.some((f) => f.name === "product_type")) {
+        const prodTypeField: FieldDef & { list?: boolean; full?: boolean } = {
+          name: "product_type",
+          label: "Product Type",
+          type: "radio",
+          options: ["Finished", "Semi-Finished", "Others"],
+          default: "Finished",
+          required: true,
+          list: true,
+          full: true,
+        };
+        const nameIdx = fields.findIndex((f) => f.name === "name");
+        fields =
+          nameIdx !== -1
+            ? [...fields.slice(0, nameIdx), prodTypeField, ...fields.slice(nameIdx)]
+            : [prodTypeField, ...fields];
+      }
       if (!fields.some((f) => f.name === "gst_type")) {
         const gstRateIdx = fields.findIndex((f) => f.name === "gst_rate");
         const gstTypeField: FieldDef & { list?: boolean } = {
@@ -380,6 +423,9 @@ export default function MasterList() {
             : [...fields, gstTypeField];
       }
       fields = fields.map((f) => {
+        if (f.name === "item_name") {
+          return { ...f, required: true };
+        }
         if (f.name === "gst_rate") {
           return { ...f, show_if: { gst_type: ["Flat"] } };
         }
@@ -466,6 +512,7 @@ export default function MasterList() {
   const [active, setActive] = useState("1");
   const [editing, setEditing] = useState<number | null | undefined>(undefined);
   const [isReadOnly, setIsReadOnly] = useState(false);
+  const [showMultiProductModal, setShowMultiProductModal] = useState(false);
   const size = 10;
 
   const load = useCallback(
@@ -555,6 +602,23 @@ export default function MasterList() {
               </div>
             )}
           </OverlayPanel>
+          {def.key === "product" && can(def.key, "create") && (
+            <button
+              className="btn"
+              style={{
+                background: "var(--denim-600, #2563eb)",
+                color: "#fff",
+                fontWeight: 600,
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "6px",
+              }}
+              onClick={() => setShowMultiProductModal(true)}
+            >
+              <span>⚡</span>
+              Multi Product from Existing
+            </button>
+          )}
           {can(def.key, "create") && (
             <button className="btn tape" onClick={() => { setIsReadOnly(false); setEditing(null); }}>
               <Icon name="plus" size={17} />
@@ -658,34 +722,34 @@ export default function MasterList() {
                   <td>
                     <span className={"htag " + (r.active ? "Approved" : "Closed")}>{r.active ? "Active" : "Inactive"}</span>
                   </td>
-                    <td onClick={(e) => e.stopPropagation()} style={{ width: 80, textAlign: "center", whiteSpace: "nowrap" }}>
-                      <div style={{ display: "inline-flex", gap: 4, alignItems: "center", justifyContent: "center" }}>
-                        {can(def.key, "edit") && (
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            title="Edit"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setIsReadOnly(false);
-                              setEditing(r.id);
-                            }}
-                          >
-                            <Icon name="edit" size={17} />
-                          </button>
-                        )}
-                        {can(def.key, "delete") && (
-                          <button
-                            type="button"
-                            className="icon-btn del"
-                            title="Delete"
-                            onClick={(e) => remove(e, r.id)}
-                          >
-                            <Icon name="trash" size={17} />
-                          </button>
-                        )}
-                      </div>
-                    </td>
+                  <td onClick={(e) => e.stopPropagation()} style={{ width: 80, textAlign: "center", whiteSpace: "nowrap" }}>
+                    <div style={{ display: "inline-flex", gap: 4, alignItems: "center", justifyContent: "center" }}>
+                      {can(def.key, "edit") && (
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title="Edit"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setIsReadOnly(false);
+                            setEditing(r.id);
+                          }}
+                        >
+                          <Icon name="edit" size={17} />
+                        </button>
+                      )}
+                      {can(def.key, "delete") && (
+                        <button
+                          type="button"
+                          className="icon-btn del"
+                          title="Delete"
+                          onClick={(e) => remove(e, r.id)}
+                        >
+                          <Icon name="trash" size={17} />
+                        </button>
+                      )}
+                    </div>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -703,6 +767,15 @@ export default function MasterList() {
           onClose={() => setEditing(undefined)}
           onSaved={() => {
             setEditing(undefined);
+            load();
+          }}
+        />
+      )}
+      {showMultiProductModal && (
+        <MultiProductCreator
+          onClose={() => setShowMultiProductModal(false)}
+          onSuccess={() => {
+            setShowMultiProductModal(false);
             load();
           }}
         />

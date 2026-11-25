@@ -17,6 +17,8 @@ export interface FieldDef {
   depends?: string;
   unique?: boolean;
   no_empty?: boolean;
+  full?: boolean;
+  disabled?: boolean;
 }
 
 export const showIf = (f: FieldDef, form: Record<string, any>): boolean =>
@@ -135,10 +137,114 @@ export function Input({ f, value, label, onChange, compact, invalid, disabled }:
         </select>
       );
     }
+    case "radio": {
+      const opts = (f.options || []).filter(Boolean);
+      const curVal = v || f.default || opts[0];
+      return (
+        <div style={{ display: "flex", gap: "24px", alignItems: "center", paddingTop: "6px", paddingBottom: "4px" }}>
+          {opts.map((opt) => (
+            <label
+              key={opt}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "8px",
+                cursor: disabled ? "not-allowed" : "pointer",
+                fontWeight: 600,
+                fontSize: "13.5px",
+                color: "var(--ink)",
+                userSelect: "none",
+              }}
+            >
+              <input
+                type="radio"
+                name={f.name}
+                value={opt}
+                checked={curVal === opt}
+                disabled={disabled}
+                onChange={() => set(opt)}
+                style={{
+                  cursor: disabled ? "not-allowed" : "pointer",
+                  width: "16px",
+                  height: "16px",
+                  margin: 0,
+                  accentColor: "var(--tape, #f59e0b)",
+                }}
+              />
+              <span>{opt}</span>
+            </label>
+          ))}
+        </div>
+      );
+    }
     case "textarea":
       return <textarea value={v} disabled={disabled} onChange={(e) => set(e.target.value)} />;
     case "bool":
       return <input type="checkbox" checked={!!value} disabled={disabled} onChange={(e) => set(e.target.checked)} />;
+    case "toggle": {
+      const isChecked = !!value;
+      return (
+        <div
+          role="switch"
+          aria-checked={isChecked}
+          tabIndex={disabled ? -1 : 0}
+          onKeyDown={(e) => {
+            if (disabled) return;
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              set(isChecked ? 0 : 1);
+            }
+          }}
+          onClick={() => {
+            if (!disabled) set(isChecked ? 0 : 1);
+          }}
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "10px",
+            userSelect: "none",
+            cursor: disabled ? "not-allowed" : "pointer",
+            outline: "none",
+          }}
+        >
+          <div
+            style={{
+              width: "44px",
+              height: "24px",
+              borderRadius: "12px",
+              background: isChecked ? "var(--tape, #f59e0b)" : "#cbd5e1",
+              transition: "background 0.2s ease",
+              position: "relative",
+              padding: "2px",
+              boxShadow: isChecked ? "0 2px 5px rgba(245, 158, 11, 0.4)" : "inset 0 1px 2px rgba(0,0,0,0.1)",
+              flexShrink: 0,
+            }}
+          >
+            <div
+              style={{
+                width: "20px",
+                height: "20px",
+                borderRadius: "50%",
+                background: "#ffffff",
+                boxShadow: "0 1px 3px rgba(0,0,0,0.25)",
+                transform: isChecked ? "translateX(20px)" : "translateX(0px)",
+                transition: "transform 0.2s cubic-bezier(0.4, 0, 0.2, 1)",
+              }}
+            />
+          </div>
+          <span
+            style={{
+              fontWeight: 700,
+              fontSize: "12px",
+              letterSpacing: "0.5px",
+              color: isChecked ? "var(--tape, #d97706)" : "#64748b",
+            }}
+          >
+            {isChecked ? "ON" : "OFF"}
+          </span>
+        </div>
+      );
+    }
     case "int":
     case "decimal":
       return (
@@ -162,7 +268,15 @@ export function Input({ f, value, label, onChange, compact, invalid, disabled }:
         />
       );
     case "readonly":
-      return <input value={v || ""} readOnly placeholder="" style={{ background: "var(--field-bg, rgba(0,0,0,0.03))", cursor: "not-allowed" }} />;
+      return (
+        <input
+          value={v || ""}
+          readOnly
+          tabIndex={-1}
+          placeholder=""
+          style={{ background: "var(--field-bg, rgba(0,0,0,0.03))", cursor: "not-allowed", caretColor: "transparent" }}
+        />
+      );
     default:
       if (f.name === "address" && !compact) {
         return <AutoTextarea value={v} disabled={disabled} invalid={invalid} onChange={set} />;
@@ -180,7 +294,16 @@ export function Input({ f, value, label, onChange, compact, invalid, disabled }:
           </select>
         );
       }
-      return <input value={v} disabled={disabled} className={invalid ? "err" : ""} onChange={(e) => set(e.target.value)} />;
+      return (
+        <input
+          value={v}
+          disabled={disabled}
+          tabIndex={disabled ? -1 : undefined}
+          style={disabled ? { cursor: "not-allowed", caretColor: "transparent", pointerEvents: "none" } : undefined}
+          className={invalid ? "err" : ""}
+          onChange={(e) => set(e.target.value)}
+        />
+      );
   }
 }
 
@@ -197,6 +320,8 @@ export function Field({ f, form, setForm, error, disabled, clearError }: FieldPr
   if (!showIf(f, form)) return null;
   if (f.type === "attrs") return <AttrPanel f={f} form={form} setForm={setForm} disabled={disabled} />;
 
+  const isFieldDisabled = disabled || !!f.disabled;
+
   const set = (val: any, row?: any) => {
     setForm((p: any) => {
       const next: any = {
@@ -204,6 +329,11 @@ export function Field({ f, form, setForm, error, disabled, clearError }: FieldPr
         [f.name]: val,
         [f.name + "__label"]: row ? row.label || row.name : undefined,
       };
+      if (f.name === "product_type") {
+        if (val === "Finished" || val === "Semi-Finished") {
+          next.name = "";
+        }
+      }
       if (f.name === "product_id" && row && row.uom_id && !p.uom_id) {
         next.uom_id = row.uom_id;
         next.uom_id__label = row.uom_id__label || row.uom__label;
@@ -213,44 +343,117 @@ export function Field({ f, form, setForm, error, disabled, clearError }: FieldPr
     if (clearError) clearError();
   };
 
+  const isFull = f.type === "textarea" || !!f.full || f.type === "radio";
+
+  if (f.type === "toggle") {
+    return (
+      <div
+        className={"fld" + (isFull ? " full" : "")}
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          gap: "6px",
+          font: "600 13px var(--f-body)",
+          color: "var(--muted)",
+        }}
+      >
+        <span style={{ fontSize: "13px", fontWeight: 600, color: "var(--ink, #1e293b)" }}>
+          {f.label}
+          {f.required && <span className="req" style={{ color: "var(--red)" }}> *</span>}
+        </span>
+        <div style={{ padding: "4px 0", display: "flex", alignItems: "center" }}>
+          <Input
+            f={f}
+            value={form[f.name]}
+            label={form[f.name + "__label"]}
+            onChange={set}
+            form={form}
+            invalid={!!error}
+            disabled={isFieldDisabled}
+          />
+        </div>
+        {error ? (
+          <span className="hint" style={{ color: "var(--red)", fontSize: "12px", fontWeight: 500 }}>
+            {error}
+          </span>
+        ) : f.help ? (
+          <span className="hint" style={{ color: "var(--muted, #64748b)", fontSize: "12px", fontWeight: 500 }}>
+            {f.help}
+          </span>
+        ) : null}
+      </div>
+    );
+  }
+
+  if (f.type === "radio") {
+    return (
+      <div className={"fld" + (isFull ? " full" : "")}>
+        <span>
+          {f.label}
+          {f.required && <span className="req"> *</span>}
+        </span>
+        <Input f={f} value={form[f.name]} label={form[f.name + "__label"]} onChange={set} form={form} invalid={!!error} disabled={isFieldDisabled} />
+        {error ? <span className="hint" style={{ color: "var(--red)" }}>{error}</span> : f.help && <span className="hint">{f.help}</span>}
+      </div>
+    );
+  }
+
+  const Tag = isFieldDisabled ? "div" : "label";
+
   return (
-    <label className={"fld" + (f.type === "textarea" ? " full" : "")}>
+    <Tag className={"fld" + (isFull ? " full" : "")} style={isFieldDisabled ? { cursor: "not-allowed" } : undefined}>
       <span>
         {f.label}
         {f.required && <span className="req"> *</span>}
       </span>
-      <Input f={f} value={form[f.name]} label={form[f.name + "__label"]} onChange={set} form={form} invalid={!!error} disabled={disabled} />
+      <Input f={f} value={form[f.name]} label={form[f.name + "__label"]} onChange={set} form={form} invalid={!!error} disabled={isFieldDisabled} />
       {error ? <span className="hint" style={{ color: "var(--red)" }}>{error}</span> : f.help && <span className="hint">{f.help}</span>}
-    </label>
+    </Tag>
   );
 }
 
 /** Product attribute panel: fields come from the chosen category's attribute definition. */
 function AttrPanel({ f, form, setForm, disabled }: { f: FieldDef; form: Record<string, any>; setForm: React.Dispatch<React.SetStateAction<any>>; disabled?: boolean }) {
   const [attrs, setAttrs] = useState<any[]>([]);
+  const [attrsLoaded, setAttrsLoaded] = useState(false);
   const cat = form[f.depends || ""];
 
   useEffect(() => {
     if (!cat) {
       setAttrs([]);
+      setAttrsLoaded(true);
       return;
     }
+    setAttrsLoaded(false);
     api(`/masters/product_category/${cat}`, { quiet: true })
-      .then((c) => setAttrs(c.attributes || []))
-      .catch(() => setAttrs([]));
+      .then((c) => {
+        setAttrs(c.attributes || []);
+        setAttrsLoaded(true);
+      })
+      .catch(() => {
+        setAttrs([]);
+        setAttrsLoaded(true);
+      });
   }, [cat]);
 
   const vals = form[f.name] || {};
   const setVal = (no: number | string, v: any) =>
     setForm((p: any) => ({ ...p, [f.name]: { ...(p[f.name] || {}), [no]: v } }));
 
-  const preview = [form.name, ...attrs.map((a) => vals[a.attr_no])].filter(Boolean).join("-");
+  const isOthers = form.product_type === "Others";
+  const attrParts = attrs.map((a) => (vals[a.attr_no] || "").toString().trim()).filter(Boolean);
+  const preview = attrParts.join("-");
 
   useEffect(() => {
+    if (!attrsLoaded) return;
     if (form.item_name !== preview) {
-      setForm((p: any) => ({ ...p, item_name: preview }));
+      setForm((p: any) => ({
+        ...p,
+        item_name: preview,
+        ...(!isOthers ? { name: preview } : {}),
+      }));
     }
-  }, [preview, form.item_name, setForm]);
+  }, [attrsLoaded, preview, form.item_name, isOthers, setForm]);
 
   if (!cat) return <div className="full muted">Pick a category to fill in its attributes.</div>;
 
@@ -273,7 +476,18 @@ function AttrPanel({ f, form, setForm, disabled }: { f: FieldDef; form: Record<s
                 onChange={(_id: any, row: any) => setVal(a.attr_no, row ? row.name : "")}
               />
             ) : (
-              <input value={vals[a.attr_no] || ""} disabled={disabled} onChange={(e) => setVal(a.attr_no, e.target.value)} />
+              <input
+                type="text"
+                value={vals[a.attr_no] || ""}
+                disabled={disabled}
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                data-form-type="other"
+                data-lpignore="true"
+                onChange={(e) => setVal(a.attr_no, e.target.value)}
+              />
             )}
           </label>
         ))}
