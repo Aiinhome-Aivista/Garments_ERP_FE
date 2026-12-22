@@ -27,8 +27,8 @@
   --moss-soft: #ddf2ea;
   --stitch: rgba(29, 43, 83, .35);
   --shadow: 0 1px 0 rgba(20, 31, 61, .06), 0 6px 18px -8px rgba(20, 31, 61, .25);
-  --f-body: "Barlow", system-ui, sans-serif;
-  --f-head: "Barlow Condensed", "Barlow", sans-serif;
+  --f-body: "Inter Variable", "Inter", system-ui, -apple-system, sans-serif;
+  --f-head: "Inter Variable", "Inter", system-ui, -apple-system, sans-serif;
   --tape-ticks: repeating-linear-gradient(90deg, var(--denim-900) 0 1px, transparent 1px 8px),
     repeating-linear-gradient(90deg, var(--denim-900) 0 2px, transparent 2px 40px);
 }

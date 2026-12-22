@@ -20,6 +20,7 @@ export default function VoucherList() {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [q, setQ] = useState("");
+  const [orderTypeFilter, setOrderTypeFilter] = useState("");
   const [filters, setFilters] = useState<Record<string, string[]>>({});
   const [activeFilterCol, setActiveFilterCol] = useState<string | null>(null);
   const [expandedIds, setExpandedIds] = useState<Record<number, boolean>>({});
@@ -65,7 +66,15 @@ export default function VoucherList() {
     const searchQs = Object.fromEntries(Object.entries(filters).filter(([k, v]) => v && v.length > 0).map(([k, v]) => ["s_" + k, Array.isArray(v) ? v.join(",") : v]));
     const t = setTimeout(
       () =>
-        api<any>(`/vouchers/${doc}${qs({ q, page, page_size: 10, ...searchQs })}`)
+        api<any>(
+          `/vouchers/${doc}${qs({
+            q,
+            page,
+            page_size: 10,
+            ...(doc === "sales_order" && orderTypeFilter ? { order_type: orderTypeFilter } : {}),
+            ...searchQs,
+          })}`
+        )
           .then((r) => {
             setRows(r.rows);
             setTotal(r.total);
@@ -74,7 +83,7 @@ export default function VoucherList() {
       200
     );
     return () => clearTimeout(t);
-  }, [doc, q, filters, page]);
+  }, [doc, q, orderTypeFilter, filters, page]);
 
   if (!cfg) return <Empty title="Unknown document" />;
 
@@ -101,6 +110,20 @@ export default function VoucherList() {
             setPage(1);
           }}
         />
+        {doc === "sales_order" && (
+          <select
+            value={orderTypeFilter}
+            onChange={(e) => {
+              setOrderTypeFilter(e.target.value);
+              setPage(1);
+            }}
+            style={{ width: 180 }}
+          >
+            <option value="">All Order Types</option>
+            <option value="Customer Order">Customer Order</option>
+            <option value="Own Stock">Own Stock</option>
+          </select>
+        )}
         <OverlayPanel ref={filterPanel}>
           {activeFilterCol && (
             <ExcelFilter
@@ -150,6 +173,7 @@ export default function VoucherList() {
                 </th>
                 <th className="num">Qty</th>
                 <th className="num">Total Value</th>
+                {doc === "sales_order" && <th>Order Type</th>}
                 <th>
                   <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                     Status
@@ -197,6 +221,11 @@ export default function VoucherList() {
                     <td className="muted">{r.txn_type}</td>
                     <td className="num">{qty(r.total_qty)}</td>
                     <td className="num">{money(r.total_value)}</td>
+                    {doc === "sales_order" && (
+                      <td>
+                        <span className="htag">{r.order_type || "Customer Order"}</span>
+                      </td>
+                    )}
                     <td>
                       <span className={"htag " + r.approval_status}>{r.approval_status}</span>
                     </td>

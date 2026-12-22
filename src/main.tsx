@@ -11,7 +11,7 @@ import "./theme.css";
 const rootElement = document.getElementById("root");
 if (rootElement) {
   createRoot(rootElement).render(
-    <BrowserRouter basename="/loomline">
+    <BrowserRouter>
       <AppProvider>
         <App />
       </AppProvider>
@@ -19,4 +19,3 @@ if (rootElement) {
   );
 }
 
-// basename="/loomline"

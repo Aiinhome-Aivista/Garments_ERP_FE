@@ -717,7 +717,7 @@ export default function VoucherForm() {
 
   const base = useCallback(async () => {
     if (!doc || !cfg) return;
-    setH({ txn_type_id: null, txn_type_id__label: "", voucher_no: "", voucher_date: today(), party_id: null });
+    setH({ txn_type_id: null, txn_type_id__label: "", voucher_no: "", voucher_date: today(), party_id: null, order_type: "Customer Order" });
     setItems(src?.required ? [] : [blankItem()]);
     setLedgers([]);
     setTerms([]);
@@ -735,6 +735,7 @@ export default function VoucherForm() {
         setHead({
           txn_type_id: defaultTt.id,
           txn_type_id__label: defaultTt.name,
+          txn_kind: defaultTt.txn_kind || cfg.kind,
           voucher_no: nx?.voucher_no || "",
         });
         const ttData = await api<{ terms: any[] }>(`/masters/txn_type/${defaultTt.id}`, { quiet: true });
@@ -830,6 +831,16 @@ export default function VoucherForm() {
     }
   }, [scannedList.length, modalScanStatus.type]);
 
+  const [lotOpts, setLotOpts] = useState<any[]>([]);
+  const requiresProductionLot = Boolean(cfg?.general_kind && h?.txn_kind !== cfg.general_kind);
+
+  useEffect(() => {
+    if (doc !== "material_issue" && doc !== "material_recd") return;
+    api<any[]>("/planning/lots?status=Open", { quiet: true })
+      .then((rows) => setLotOpts(Array.isArray(rows) ? rows.filter((lot) => lot.plan_status === "Accepted") : []))
+      .catch(() => setLotOpts([]));
+  }, [doc]);
+
   useEffect(() => {
     if (!cfg?.return_of || !h?.party_id || !doc) {
       setRefOpts([]);
@@ -839,6 +850,22 @@ export default function VoucherForm() {
       .then(setRefOpts)
       .catch(() => { });
   }, [h?.party_id, doc]); // eslint-disable-line
+
+  useEffect(() => {
+    if (doc !== "sales_order" || (h?.order_type || "Customer Order") !== "Own Stock" || !h?.branch_id) return;
+    api<any>(`/masters/branch/${h.branch_id}`, { quiet: true })
+      .then((br) => {
+        if (br?.default_party_id) {
+          setHead({
+            party_id: br.default_party_id,
+            party_id__label: br.default_party_id__label || `Ledger #${br.default_party_id}`,
+          });
+        } else {
+          setHead({ party_id: null, party_id__label: "" });
+        }
+      })
+      .catch(() => {});
+  }, [doc, h?.order_type, h?.branch_id]); // eslint-disable-line
 
   const totals = useMemo(() => calcTotals(items, ledgers), [items, ledgers]);
 
@@ -907,7 +934,14 @@ export default function VoucherForm() {
   };
 
   const chooseType = async (tid: any, row: any) => {
-    setHead({ txn_type_id: tid, txn_type_id__label: row?.label });
+    setHead({
+      txn_type_id: tid,
+      txn_type_id__label: row?.label,
+      ...(cfg?.general_kind && {
+        txn_kind: row?.txn_kind || cfg.kind,
+        ...(row?.txn_kind === cfg.general_kind && { lot_id: null }),
+      }),
+    });
     if (!tid || !doc) return;
     const nx = await api<{ voucher_no: string }>(`/vouchers/${doc}/next-number?txn_type_id=${tid}`);
     setHead({ voucher_no: nx.voucher_no });
@@ -1155,6 +1189,13 @@ export default function VoucherForm() {
       n.indent_no = l.indent_no;
       n.qty = l.take;
       n.rate = "";
+      if (l.godown_id) {
+        n.godown_id = l.godown_id;
+        n.godown_id__label = l.godown_id__label || "";
+      }
+      if (l.required_date) {
+        n.delivery_date = String(l.required_date).slice(0, 10);
+      }
     } else {
       n.src_header_id = l.src_header_id;
       n.src_item_id = l.src_item_id;
@@ -1701,6 +1742,8 @@ export default function VoucherForm() {
     ...Object.fromEntries(
       [
         "txn_type_id",
+        "branch_id",
+        "order_type",
         "voucher_date",
         "party_id",
         "salesman_id",
@@ -1711,6 +1754,7 @@ export default function VoucherForm() {
         "ref_doc_no",
         "ref_doc_date",
         "packing_list_id",
+        "lot_id",
       ].map((k) => [k, h[k] ?? null])
     ),
     items: items.filter((i) => i.product_id).map((i) => Object.fromEntries(KEEP.map((k) => [k, k === "delivery_date" ? (i[k] ? String(i[k]).slice(0, 10) : today()) : (i[k] ?? null)]))),
@@ -1742,6 +1786,12 @@ export default function VoucherForm() {
   });
 
   const save = async () => {
+    if (requiresProductionLot && !h.lot_id) {
+      const message = "Select a LOT Number for production";
+      setErr({ lot_id: message });
+      toast(message, "err");
+      return;
+    }
     if (doc === "purchase_order") {
       for (let i = 0; i < items.length; i++) {
         const it = items[i];
@@ -2318,7 +2368,7 @@ export default function VoucherForm() {
             <span>Transaction type *</span>
             <Lookup
               master="txn_type"
-              filter={{ txn_kind: cfg.kind }}
+              filter={{ txn_kind: cfg.general_kind ? `${cfg.kind},${cfg.general_kind}` : cfg.kind }}
               value={h.txn_type_id}
               label={h.txn_type_id__label}
               disabled={!isNew || !editable}
@@ -2338,27 +2388,106 @@ export default function VoucherForm() {
               onChange={(e) => setHead({ voucher_date: e.target.value })}
             />
           </label>
-          <label className="fld span2">
-            <span>{cfg.party_label} *</span>
-            <Lookup
-              master="ledger"
-              filter={{ ledger_type: cfg.party_types.join(",") }}
-              value={h.party_id}
-              label={h.party_id__label}
-              disabled={!editable || (!isNew && items.some((i) => i.src_item_id))}
-              invalid={!!err.party_id}
-              onChange={chooseParty}
-            />
-          </label>
+          {doc === "sales_order" && (
+            <label className="fld">
+              <span>Order Type *</span>
+              <select
+                value={h.order_type || "Customer Order"}
+                disabled={!editable}
+                onChange={(e) => {
+                  const ot = e.target.value;
+                  if (ot === "Own Stock") {
+                    setHead({ order_type: ot });
+                    if (h.branch_id) {
+                      api<any>(`/masters/branch/${h.branch_id}`, { quiet: true })
+                        .then((br) => {
+                          if (br?.default_party_id) {
+                            setHead({
+                              order_type: ot,
+                              party_id: br.default_party_id,
+                              party_id__label: br.default_party_id__label || `Ledger #${br.default_party_id}`,
+                            });
+                          } else {
+                            setHead({ order_type: ot, party_id: null, party_id__label: "" });
+                          }
+                        })
+                        .catch(() => {});
+                    }
+                  } else {
+                    setHead({ order_type: ot });
+                  }
+                }}
+              >
+                <option value="Customer Order">Customer Order</option>
+                <option value="Own Stock">Own Stock</option>
+              </select>
+            </label>
+          )}
+          {doc === "sales_order" && (
+            <label className="fld">
+              <span>Customer PO {(h.order_type || "Customer Order") === "Customer Order" ? "*" : ""}</span>
+              <input
+                disabled={!editable}
+                className={err.ref_doc_no ? "err" : ""}
+                placeholder={(h.order_type || "Customer Order") === "Customer Order" ? "Enter Customer PO" : "Optional"}
+                value={h.ref_doc_no || ""}
+                onChange={(e) => setHead({ ref_doc_no: e.target.value })}
+              />
+            </label>
+          )}
+          {doc === "sales_order" && (h.order_type || "Customer Order") === "Own Stock" ? (
+            <label className="fld span2">
+              <span>Company / Own Stock Party</span>
+              <input
+                readOnly
+                value={h.party_id__label || (h.branch_id ? "No Default Company Party on selected Branch" : "Select Branch first")}
+              />
+            </label>
+          ) : (
+            <label className="fld span2">
+              <span>{cfg.party_label} *</span>
+              <Lookup
+                master="ledger"
+                filter={{ ledger_type: cfg.party_types.join(",") }}
+                value={h.party_id}
+                label={h.party_id__label}
+                disabled={!editable || (!isNew && items.some((i) => i.src_item_id))}
+                invalid={!!err.party_id}
+                onChange={chooseParty}
+              />
+            </label>
+          )}
           <label className="fld">
             <span>Party A/c</span>
             <input readOnly value={h.party_account || ""} placeholder="From ledger" />
           </label>
+          {requiresProductionLot && (editable || h.lot_id) && (
+            <label className="fld">
+              <span>LOT No *</span>
+              <select
+                disabled={!editable}
+                required={editable}
+                aria-invalid={Boolean(err.lot_id)}
+                value={h.lot_id || ""}
+                onChange={(e) => setHead({ lot_id: Number(e.target.value) || null })}
+              >
+                <option value="">Select LOT</option>
+                {h.lot_id && !lotOpts.some((lot) => lot.id === Number(h.lot_id)) && (
+                  <option value={h.lot_id} disabled>{h.lot_no || h.lot_id__label || h.lot_id}</option>
+                )}
+                {lotOpts.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.lot_no} · {l.product_name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {(cfg.header || []).map((f: any) => (
             <label key={f.name} className={"fld" + (f.span === 2 ? " span2" : "")}>
               <span>
                 {f.label}
-                {f.required && " *"}
+                {(f.required || (doc === "sales_order" && f.name === "ref_doc_no" && (h.order_type || "Customer Order") === "Customer Order")) && " *"}
               </span>
               {f.type === "ref" ? (
                 <Lookup

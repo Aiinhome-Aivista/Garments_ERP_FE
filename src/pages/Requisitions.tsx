@@ -264,6 +264,8 @@ export function RequisitionForm() {
                 <th className="num" style={{ width: 120 }}>
                   Qty
                 </th>
+                <th style={{ width: 200 }}>Godown</th>
+                <th style={{ width: 150 }}>Required Date</th>
                 {id && <th className="num">Ordered</th>}
                 <th>Remark</th>
                 <th />
@@ -291,6 +293,23 @@ export function RequisitionForm() {
                       disabled={!editable}
                       value={x.qty ?? ""}
                       onChange={(e) => /^\d*\.?\d*$/.test(e.target.value) && setItem(i, { qty: e.target.value })}
+                    />
+                  </td>
+                  <td>
+                    <Lookup
+                      master="godown"
+                      value={x.godown_id}
+                      label={x.godown_id__label}
+                      disabled={!editable}
+                      onChange={(v, row) => setItem(i, { godown_id: v, godown_id__label: row?.label })}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      type="date"
+                      disabled={!editable}
+                      value={x.required_date ? String(x.required_date).slice(0, 10) : ""}
+                      onChange={(e) => setItem(i, { required_date: e.target.value || null })}
                     />
                   </td>
                   {id && <td className="num">{fq(x.ordered)}</td>}

@@ -32,16 +32,23 @@ export default function Stock() {
 
   useEffect(() => {
     if (activeTab !== "summary") return;
+    let current = true;
     setPage(1);
     setLoading(true);
-    const t = setTimeout(
-      () =>
-        api<any[]>(`/stock/report?mode=${mode}&q=${encodeURIComponent(q)}`, { quiet: true })
-          .then(setRows)
-          .finally(() => setLoading(false)),
-      200
-    );
-    return () => clearTimeout(t);
+    const timer = setTimeout(async () => {
+      try {
+        const data = await api<any[]>(`/stock/report?mode=${mode}&q=${encodeURIComponent(q)}`, { quiet: true });
+        if (current) setRows(data);
+      } catch {
+        if (current) setRows([]);
+      } finally {
+        if (current) setLoading(false);
+      }
+    }, 200);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
   }, [activeTab, mode, q]);
 
   const filteredRows =

@@ -46,8 +46,9 @@ export default function Lookup({
   const [loading, setLoading] = useState<boolean>(false);
   const [rows, setRows] = useState<LookupRow[]>([]);
   const [hi, setHi] = useState<number>(-1);
-  const [pos, setPos] = useState<{ left: number; top: number; width: number } | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number; width: number; flipUp?: boolean } | null>(null);
   const box = useRef<HTMLDivElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
   const seq = useRef<number>(0);
   const fkey = JSON.stringify(filter);
 
@@ -124,7 +125,15 @@ export default function Lookup({
     const updatePos = () => {
       if (open && box.current) {
         const r = box.current.getBoundingClientRect();
-        setPos({ left: r.left + window.scrollX, top: r.bottom + window.scrollY + 2, width: Math.max(r.width, 240) });
+        const spaceBelow = window.innerHeight - r.bottom;
+        const spaceAbove = r.top;
+        const flipUp = spaceBelow < 240 && spaceAbove > spaceBelow;
+        setPos({
+          left: r.left + window.scrollX,
+          top: flipUp ? r.top + window.scrollY : r.bottom + window.scrollY + 2,
+          width: Math.max(r.width, 240),
+          flipUp,
+        });
       }
     };
     updatePos();
@@ -213,7 +222,18 @@ export default function Lookup({
       {open &&
         pos &&
         createPortal(
-          <div className="lk-pop" style={{ ...pos, zIndex: 99999 }} onMouseDown={(e) => e.preventDefault()}>
+          <div
+            ref={popRef}
+            className="lk-pop"
+            style={{
+              left: pos.left,
+              top: pos.top,
+              width: pos.width,
+              transform: pos.flipUp ? "translateY(calc(-100% - 2px))" : undefined,
+              zIndex: 99999,
+            }}
+            onMouseDown={(e) => e.preventDefault()}
+          >
             {loading && !rows.length ? (
               <div style={{ padding: "10px 12px", display: "flex", flexDirection: "column", gap: "8px" }}>
                 <div className="skeleton" style={{ height: "14px", width: "65%" }} />

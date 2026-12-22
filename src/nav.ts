@@ -158,7 +158,11 @@ export function buildNav(
 
   // 3. Production Cycle
   const floorItems = filterItems([
+    { label: "Sampling", to: "/sampling", icon: "shirt", res: "planning" },
     { label: "Production planning", to: "/planning", icon: "clipboard", res: "planning" },
+    { label: "LOT Management", to: "/lots", icon: "layers", res: "planning" },
+    { label: "Material Issue", to: "/vouchers/material_issue", icon: "arrow-up", res: "material_issue" },
+    { label: "Material Receipt", to: "/vouchers/material_recd", icon: "arrow-down", res: "material_recd" },
     { label: "Requisition for PO", to: "/requisitions", icon: "tag", res: "requisition" },
     { label: "Stock", to: "/stock", icon: "layers", res: "stock_report" },
   ]);
@@ -167,7 +171,7 @@ export function buildNav(
   }
 
   Object.entries(byModule).forEach(([m, items]) => {
-    if (m !== "Sales" && m !== "Procurement" && m !== "Purchase") {
+    if (m !== "Sales" && m !== "Procurement" && m !== "Purchase" && m !== "Production") {
       const otherItems = filterItems(items);
       if (otherItems.length) {
         transactionSubGroups.push({ title: m, icon: "cart", items: otherItems });
