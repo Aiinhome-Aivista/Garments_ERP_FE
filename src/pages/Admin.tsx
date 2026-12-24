@@ -217,7 +217,11 @@ function Roles() {
       </div>
       <div className="chips">
         {(roles || []).map((r) => (
-          <button key={r.id} className="chip" onClick={() => setEd(JSON.parse(JSON.stringify(r)))}>
+          <button
+            key={r.id}
+            className={"chip" + (ed?.id === r.id ? " on" : "")}
+            onClick={() => setEd(JSON.parse(JSON.stringify(r)))}
+          >
             {r.name}
           </button>
         ))}

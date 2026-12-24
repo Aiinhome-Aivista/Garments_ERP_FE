@@ -3,6 +3,7 @@ import { useParams } from "react-router-dom";
 import { api, qs } from "../api";
 import ChildGrid from "../components/ChildGrid";
 import MultiProductCreator from "../components/MultiProductCreator";
+import { DeleteConfirmModal } from "../components/DeleteConfirmModal";
 import { Field, FieldDef, showIf } from "../components/Field";
 import Icon from "../components/Icons";
 import Lookup from "../components/Lookup";
@@ -509,10 +510,14 @@ export default function MasterList() {
   const [q, setQ] = useState("");
   const [filters, setFilters] = useState<Record<string, string[]>>({});
   const [activeFilterCol, setActiveFilterCol] = useState<string | null>(null);
+  const [filterOptions, setFilterOptions] = useState<{ value: string; label: string }[] | undefined>(undefined);
+  const [filterOptionsLoading, setFilterOptionsLoading] = useState(false);
   const [active, setActive] = useState("1");
   const [editing, setEditing] = useState<number | null | undefined>(undefined);
   const [isReadOnly, setIsReadOnly] = useState(false);
   const [showMultiProductModal, setShowMultiProductModal] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const size = 10;
 
   const load = useCallback(
@@ -535,14 +540,23 @@ export default function MasterList() {
     setQ("");
   }, [key]);
 
-  const remove = async (e: React.MouseEvent, rId: number) => {
+  const remove = (e: React.MouseEvent, row: any) => {
     e.stopPropagation();
+    setDeleteTarget(row);
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
     try {
-      await api(`/masters/${key}/${rId}`, { method: "DELETE" });
+      await api(`/masters/${key}/${deleteTarget.id}`, { method: "DELETE" });
       toast("Deleted");
+      setDeleteTarget(null);
       load();
     } catch (err: any) {
       toast(err.message, "err");
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -550,6 +564,32 @@ export default function MasterList() {
     const t = setTimeout(() => load().catch(() => setRows([])), 200);
     return () => clearTimeout(t);
   }, [load]);
+
+  useEffect(() => {
+    if (!activeFilterCol || activeFilterCol === "active" || def?.hierarchical) {
+      setFilterOptions(undefined);
+      setFilterOptionsLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setFilterOptionsLoading(true);
+    api<{ values: { value: string; label: string }[] }>(
+      `/masters/${key}/filter-values${qs({ col: activeFilterCol, active, q })}`,
+      { quiet: true }
+    )
+      .then((r) => {
+        if (!cancelled) setFilterOptions(r.values || []);
+      })
+      .catch(() => {
+        if (!cancelled) setFilterOptions(undefined);
+      })
+      .finally(() => {
+        if (!cancelled) setFilterOptionsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [key, activeFilterCol, active, q, def?.hierarchical]);
 
   if (!def) return <Empty title="Unknown master" />;
   const cols = def.fields.filter((f) => f.list);
@@ -597,6 +637,8 @@ export default function MasterList() {
                     column={activeFilterCol}
                     filters={filters}
                     setFilters={(f) => { setFilters(f); setPage(1); }}
+                    options={filterOptions}
+                    loading={filterOptionsLoading}
                   />
                 )}
               </div>
@@ -743,7 +785,7 @@ export default function MasterList() {
                           type="button"
                           className="icon-btn del"
                           title="Delete"
-                          onClick={(e) => remove(e, r.id)}
+                          onClick={(e) => remove(e, r)}
                         >
                           <Icon name="trash" size={17} />
                         </button>
@@ -778,6 +820,15 @@ export default function MasterList() {
             setShowMultiProductModal(false);
             load();
           }}
+        />
+      )}
+      {deleteTarget && (
+        <DeleteConfirmModal
+          itemType={def.label.replace(/s$/, "")}
+          itemName={deleteTarget.item_name || deleteTarget.name || `#${deleteTarget.id}`}
+          busy={deleting}
+          onCancel={() => setDeleteTarget(null)}
+          onConfirm={confirmDelete}
         />
       )}
     </>

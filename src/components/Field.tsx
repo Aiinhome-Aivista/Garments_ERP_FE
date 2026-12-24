@@ -441,8 +441,9 @@ function AttrPanel({ f, form, setForm, disabled }: { f: FieldDef; form: Record<s
     setForm((p: any) => ({ ...p, [f.name]: { ...(p[f.name] || {}), [no]: v } }));
 
   const isOthers = form.product_type === "Others";
+  const groupName = (form.group_id__label || "").toString().trim();
   const attrParts = attrs.map((a) => (vals[a.attr_no] || "").toString().trim()).filter(Boolean);
-  const preview = attrParts.join("-");
+  const preview = [groupName, ...attrParts].filter(Boolean).join("-");
 
   useEffect(() => {
     if (!attrsLoaded) return;

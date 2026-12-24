@@ -64,10 +64,11 @@ export default function MultiProductCreator({ onClose, onSuccess }: MultiProduct
   const buildSku = (
     attrValues: Record<string, string>,
     attrs: CategoryAttribute[] = categoryAttrs,
-    _bData: any = baseData
+    bData: any = baseData
   ) => {
+    const groupName = (bData?.group_name || "").trim();
     const attrParts = attrs.map((a) => (attrValues[String(a.attr_no)] || "").trim()).filter(Boolean);
-    return attrParts.join("-");
+    return [groupName, ...attrParts].filter(Boolean).join("-");
   };
 
   // Load base product definition from backend

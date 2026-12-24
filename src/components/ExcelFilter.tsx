@@ -5,17 +5,26 @@ export function ExcelFilter({
   column,
   filters,
   setFilters,
+  options,
+  loading,
 }: {
   rows: any[];
   column: string;
   filters: Record<string, any>;
   setFilters: (f: any) => void;
+  options?: { value: string; label: string }[];
+  loading?: boolean;
 }) {
   const [search, setSearch] = useState("");
   const [accumulated, setAccumulated] = useState<Set<string>>(new Set());
   const [labels, setLabels] = useState<Record<string, string>>({});
 
   useEffect(() => {
+    setSearch("");
+  }, [column]);
+
+  useEffect(() => {
+    if (options) return;
     if (!rows) return;
     setAccumulated((prev) => {
       const next = new Set(prev);
@@ -42,16 +51,28 @@ export function ExcelFilter({
     });
   }, [rows, column]);
 
+  const optionLabels = useMemo(() => {
+    if (!options) return labels;
+    const map: Record<string, string> = {};
+    options.forEach((o) => {
+      map[o.value] = o.label;
+    });
+    return map;
+  }, [options, labels]);
+
   const allValues = useMemo(() => {
+    if (options) {
+      return options.map((o) => o.value);
+    }
     return Array.from(accumulated).sort();
-  }, [accumulated]);
+  }, [options, accumulated]);
 
   const filteredValues = useMemo(() => {
     return allValues.filter((v) => {
-      const displayVal = labels[v] || v;
+      const displayVal = optionLabels[v] || v;
       return displayVal.toLowerCase().includes(search.toLowerCase());
     });
-  }, [allValues, search, labels]);
+  }, [allValues, search, optionLabels]);
 
   const currentSelection: string[] | null = filters[column] || null;
   const isAllSelected = currentSelection === null;
@@ -93,32 +114,38 @@ export function ExcelFilter({
         style={{ width: "100%", padding: "6px", paddingLeft: "28px", fontSize: 14 }}
       />
       <div style={{ maxHeight: 200, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4, marginTop: 4 }}>
-        <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer", fontWeight: 600 }}>
-          <input
-            type="checkbox"
-            checked={isAllSelected}
-            onChange={toggleAll}
-            style={{ width: "auto", margin: 0 }}
-          />
-          (Select All)
-        </label>
-        {filteredValues.map((v) => {
-          const checked = currentSelection === null || currentSelection.includes(v);
-          const displayVal = labels[v] || v;
-          return (
-            <label key={v} style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+        {loading ? (
+          <div style={{ color: "var(--muted)", fontSize: 13, padding: "4px 0" }}>Loading...</div>
+        ) : (
+          <>
+            <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer", fontWeight: 600 }}>
               <input
                 type="checkbox"
-                checked={checked}
-                onChange={() => toggleVal(v)}
+                checked={isAllSelected}
+                onChange={toggleAll}
                 style={{ width: "auto", margin: 0 }}
               />
-              {displayVal || "(Blank)"}
+              (Select All)
             </label>
-          );
-        })}
-        {filteredValues.length === 0 && (
-          <div style={{ color: "var(--muted)", fontSize: 13, padding: "4px 0" }}>No matches</div>
+            {filteredValues.map((v) => {
+              const checked = currentSelection === null || currentSelection.includes(v);
+              const displayVal = optionLabels[v] || v;
+              return (
+                <label key={v} style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => toggleVal(v)}
+                    style={{ width: "auto", margin: 0 }}
+                  />
+                  {displayVal || "(Blank)"}
+                </label>
+              );
+            })}
+            {filteredValues.length === 0 && (
+              <div style={{ color: "var(--muted)", fontSize: 13, padding: "4px 0" }}>No matches</div>
+            )}
+          </>
         )}
       </div>
     </div>
