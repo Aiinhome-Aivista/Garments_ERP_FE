@@ -8,6 +8,7 @@ import Landing from "./pages/Landing";
 import Logistics from "./pages/Logistics";
 import MasterList from "./pages/MasterList";
 import Planning from "./pages/Planning";
+import JobWorkOrder from "./pages/JobWorkOrder";
 import { RequisitionForm, Requisitions } from "./pages/Requisitions";
 import Sampling from "./pages/Sampling";
 import Lots from "./pages/Lots";
@@ -39,6 +40,7 @@ export default function App() {
         <Route path="vouchers/:doc/new" element={<VoucherForm />} />
         <Route path="vouchers/:doc/:id" element={<VoucherForm />} />
         <Route path="planning" element={<Planning />} />
+        <Route path="job-work" element={<JobWorkOrder />} />
         <Route path="sampling" element={<Sampling />} />
         <Route path="lots" element={<Lots />} />
         <Route path="requisitions" element={<Requisitions />} />

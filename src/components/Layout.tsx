@@ -112,6 +112,7 @@ export default function Layout() {
     if (loc.pathname.includes("masters")) title = "Masters";
     else if (loc.pathname.includes("vouchers")) title = "Vouchers";
     else if (loc.pathname.includes("planning")) title = "Production Planning";
+    else if (loc.pathname.includes("job-work")) title = "Job Work Order";
     else if (loc.pathname.includes("requisitions")) title = "Requisitions";
     else if (loc.pathname.includes("logistics")) title = "Logistics";
     else if (loc.pathname.includes("stock")) title = "Stock";
