@@ -6,6 +6,21 @@ import { Btn, Empty, Skeleton } from "../components/Loaders";
 import Pagination from "../components/Pagination";
 import { useApp } from "../store";
 
+const EMPTY_ISSUE_LINE = {
+  material_id: null,
+  material_id__label: "",
+  godown_id: null,
+  godown_id__label: "",
+  batch_no: "",
+  qty: "",
+  uom_name: "",
+  avail: null,
+  reserved_qty: 0,
+  reservations: [] as any[],
+  enable_batch: false,
+  batches: [] as any[],
+};
+
 export default function Sampling() {
   const { toast, can } = useApp();
   const [rows, setRows] = useState<any[] | null>(null);
@@ -17,9 +32,7 @@ export default function Sampling() {
   const [busy, setBusy] = useState(false);
   const [selectedSample, setSelectedSample] = useState<any | null>(null);
   const [issueDate, setIssueDate] = useState(today());
-  const [issueLines, setIssueLines] = useState<any[]>([
-    { material_id: null, material_id__label: "", godown_id: null, godown_id__label: "", batch_no: "", qty: "", uom_name: "", avail: null, enable_batch: false, batches: [] },
-  ]);
+  const [issueLines, setIssueLines] = useState<any[]>([{ ...EMPTY_ISSUE_LINE }]);
   const [issuing, setIssuing] = useState(false);
   const [consumeEdits, setConsumeEdits] = useState<Record<number, string>>({});
   const [returnEdits, setReturnEdits] = useState<Record<number, string>>({});
@@ -129,9 +142,7 @@ export default function Sampling() {
         enable_batch: false,
         remarks: "",
       });
-      setIssueLines([
-        { material_id: null, material_id__label: "", godown_id: null, godown_id__label: "", batch_no: "", qty: "", uom_name: "", avail: null, enable_batch: false, batches: [] },
-      ]);
+      setIssueLines([{ ...EMPTY_ISSUE_LINE }]);
     } catch (err: any) {
       toast(err.message || "Failed to load sample order", "err");
     }
@@ -141,14 +152,41 @@ export default function Sampling() {
     const next = issueLines.map((l, i) => (i === idx ? { ...l, ...patch } : l));
     setIssueLines(next);
     const cur = next[idx];
-    if (cur.material_id && cur.godown_id && ("material_id" in patch || "godown_id" in patch)) {
+    if (!cur.material_id) return;
+
+    if (cur.godown_id && ("material_id" in patch || "godown_id" in patch)) {
       try {
-        const b = await api<{ balance: number }>(`/stock/balance?product_id=${cur.material_id}&godown_id=${cur.godown_id}`, { quiet: true });
+        const b = await api<{ balance: number; reserved_qty?: number; reservations?: any[] }>(
+          `/stock/balance?product_id=${cur.material_id}&godown_id=${cur.godown_id}`,
+          { quiet: true }
+        );
         let batches: any[] = [];
         if (cur.enable_batch) {
           batches = (await api<any[]>(`/stock/batches?product_id=${cur.material_id}&godown_id=${cur.godown_id}`, { quiet: true })) || [];
         }
-        setIssueLines((prev) => prev.map((l, i) => (i === idx ? { ...l, avail: b.balance, batches } : l)));
+        setIssueLines((prev) =>
+          prev.map((l, i) =>
+            i === idx
+              ? { ...l, avail: b.balance, reserved_qty: b.reserved_qty || 0, reservations: b.reservations || [], batches }
+              : l
+          )
+        );
+      } catch {
+        // ignore
+      }
+    } else if ("material_id" in patch) {
+      try {
+        const r = await api<{ reserved_qty?: number; reservations?: any[] }>(
+          `/stock/reservations?product_id=${cur.material_id}`,
+          { quiet: true }
+        );
+        setIssueLines((prev) =>
+          prev.map((l, i) =>
+            i === idx
+              ? { ...l, reserved_qty: r.reserved_qty || 0, reservations: r.reservations || [] }
+              : l
+          )
+        );
       } catch {
         // ignore
       }
@@ -184,9 +222,7 @@ export default function Sampling() {
         cMap[m.id] = String(m.consumed_qty ?? 0);
       });
       setConsumeEdits(cMap);
-      setIssueLines([
-        { material_id: null, material_id__label: "", godown_id: null, godown_id__label: "", batch_no: "", qty: "", uom_name: "", avail: null, enable_batch: false, batches: [] },
-      ]);
+      setIssueLines([{ ...EMPTY_ISSUE_LINE }]);
       load();
     } catch (err: any) {
       toast(err.message || "Failed to issue materials", "err");
@@ -746,77 +782,109 @@ export default function Sampling() {
                       </thead>
                       <tbody>
                         {issueLines.map((l, idx) => (
-                          <tr key={idx}>
-                            <td>
-                              <Lookup
-                                master="product"
-                                value={l.material_id}
-                                label={l.material_id__label}
-                                placeholder="Select raw material…"
-                                onChange={(v, r) =>
-                                  updateIssueLine(idx, {
-                                    material_id: v,
-                                    material_id__label: r?.label || "",
-                                    uom_name: r?.uom_id__label || "",
-                                    enable_batch: Boolean(Number(r?.enable_batch)),
-                                    batch_no: "",
-                                    avail: null,
-                                  })
-                                }
-                              />
-                            </td>
-                            <td>
-                              <Lookup
-                                master="godown"
-                                value={l.godown_id}
-                                label={l.godown_id__label}
-                                placeholder="Select godown…"
-                                onChange={(v, r) =>
-                                  updateIssueLine(idx, { godown_id: v, godown_id__label: r?.label || "", batch_no: "", avail: null })
-                                }
-                              />
-                            </td>
-                            <td>
-                              {l.enable_batch ? (
-                                <select
-                                  value={l.batch_no}
-                                  onChange={(e) => updateIssueLine(idx, { batch_no: e.target.value })}
-                                >
-                                  <option value="">Select batch…</option>
-                                  {(l.batches || []).map((b: any, bi: number) => (
-                                    <option key={bi} value={b.batch_no}>
-                                      {b.batch_no} ({qty(b.available_qty)})
-                                    </option>
-                                  ))}
-                                </select>
-                              ) : (
-                                <span className="muted">—</span>
-                              )}
-                            </td>
-                            <td className="num muted">{l.avail !== null ? `${qty(l.avail)} ${l.uom_name}` : "—"}</td>
-                            <td>
-                              <input
-                                type="number"
-                                step="any"
-                                min="0.001"
-                                className="n"
-                                value={l.qty}
-                                onChange={(e) => updateIssueLine(idx, { qty: e.target.value })}
-                                placeholder="0"
-                              />
-                            </td>
-                            <td>
-                              {issueLines.length > 1 && (
-                                <button
-                                  type="button"
-                                  className="icon-btn del"
-                                  onClick={() => setIssueLines(issueLines.filter((_, j) => j !== idx))}
-                                >
-                                  <Icon name="trash" size={16} />
-                                </button>
-                              )}
-                            </td>
-                          </tr>
+                          <React.Fragment key={idx}>
+                            <tr>
+                              <td>
+                                <Lookup
+                                  master="product"
+                                  value={l.material_id}
+                                  label={l.material_id__label}
+                                  placeholder="Select raw material…"
+                                  onChange={(v, r) =>
+                                    updateIssueLine(idx, {
+                                      material_id: v,
+                                      material_id__label: r?.label || "",
+                                      uom_name: r?.uom_id__label || "",
+                                      enable_batch: Boolean(Number(r?.enable_batch)),
+                                      batch_no: "",
+                                      avail: null,
+                                      reserved_qty: 0,
+                                      reservations: [],
+                                    })
+                                  }
+                                />
+                              </td>
+                              <td>
+                                <Lookup
+                                  master="godown"
+                                  value={l.godown_id}
+                                  label={l.godown_id__label}
+                                  placeholder="Select godown…"
+                                  onChange={(v, r) =>
+                                    updateIssueLine(idx, { godown_id: v, godown_id__label: r?.label || "", batch_no: "", avail: null })
+                                  }
+                                />
+                              </td>
+                              <td>
+                                {l.enable_batch ? (
+                                  <select
+                                    value={l.batch_no}
+                                    onChange={(e) => updateIssueLine(idx, { batch_no: e.target.value })}
+                                  >
+                                    <option value="">Select batch…</option>
+                                    {(l.batches || []).map((b: any, bi: number) => (
+                                      <option key={bi} value={b.batch_no}>
+                                        {b.batch_no} ({qty(b.available_qty)})
+                                      </option>
+                                    ))}
+                                  </select>
+                                ) : (
+                                  <span className="muted">—</span>
+                                )}
+                              </td>
+                              <td className="num muted">{l.avail !== null ? `${qty(l.avail)} ${l.uom_name}` : "—"}</td>
+                              <td>
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0.001"
+                                  className="n"
+                                  value={l.qty}
+                                  onChange={(e) => updateIssueLine(idx, { qty: e.target.value })}
+                                  placeholder="0"
+                                />
+                              </td>
+                              <td>
+                                {issueLines.length > 1 && (
+                                  <button
+                                    type="button"
+                                    className="icon-btn del"
+                                    onClick={() => setIssueLines(issueLines.filter((_, j) => j !== idx))}
+                                  >
+                                    <Icon name="trash" size={16} />
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                            {l.material_id && l.reservations && l.reservations.length > 0 && (
+                              <tr>
+                                <td colSpan={6} style={{ paddingTop: 4, paddingBottom: 8, borderTop: "none" }}>
+                                  <div
+                                    style={{
+                                      fontSize: 12,
+                                      padding: "6px 10px",
+                                      background: "#fffbeb",
+                                      border: "1px solid #fde68a",
+                                      borderRadius: 6,
+                                      color: "#92400e",
+                                    }}
+                                  >
+                                    <div style={{ fontWeight: 600, marginBottom: 4 }}>
+                                      {qty(l.reserved_qty)} {l.uom_name} is blocked across:
+                                    </div>
+                                    {l.reservations.map((r: any) => (
+                                      <div key={r.plan_id} style={{ lineHeight: 1.5 }}>
+                                        <strong>{r.plan_no}</strong> ({r.plan_status}, {r.plan_date}):{" "}
+                                        <strong>
+                                          {qty(r.qty)} {r.uom || l.uom_name}
+                                        </strong>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
+                          </React.Fragment>
                         ))}
                       </tbody>
                     </table>
@@ -825,12 +893,7 @@ export default function Sampling() {
                     <button
                       type="button"
                       className="btn ghost sm"
-                      onClick={() =>
-                        setIssueLines([
-                          ...issueLines,
-                          { material_id: null, material_id__label: "", godown_id: null, godown_id__label: "", batch_no: "", qty: "", uom_name: "", avail: null, enable_batch: false, batches: [] },
-                        ])
-                      }
+                      onClick={() => setIssueLines([...issueLines, { ...EMPTY_ISSUE_LINE }])}
                     >
                       <Icon name="plus" size={14} /> Add Line
                     </button>
