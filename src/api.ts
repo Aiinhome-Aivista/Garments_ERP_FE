@@ -39,7 +39,8 @@ export async function api<T = any>(path: string, { method = "GET", body, quiet =
       "Content-Type": "application/json",
       ...(token ? { Authorization: "Bearer " + token } : {}),
     };
-    const res = await fetch("/api" + path, {
+    const apiBase = ((import.meta as any).env?.VITE_API_BASE_URL || "").replace(/\/$/, "");
+    const res = await fetch(apiBase + "/api" + path, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
