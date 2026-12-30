@@ -83,6 +83,8 @@ export default function JobWorkOrder() {
   }, [load]);
 
   const openNew = async () => {
+    setSelectedOrder(null);
+    setShowReport(false);
     setForm({
       job_date: today(),
       jobworker_id: null,
@@ -247,6 +249,8 @@ export default function JobWorkOrder() {
   };
 
   const openOrderDetail = async (id: number) => {
+    setShowCreate(false);
+    setShowReport(false);
     try {
       const data = await api<any>(`/job-work/${id}`);
       setSelectedOrder(data);
@@ -443,6 +447,8 @@ export default function JobWorkOrder() {
   };
 
   const openPendingReport = async () => {
+    setShowCreate(false);
+    setSelectedOrder(null);
     setShowReport(true);
     setReportRows(null);
     try {
@@ -454,10 +460,8 @@ export default function JobWorkOrder() {
   };
 
   const statusBadge = (s: string) => {
-    if (s === "Approved") return <span className="pill ok">{s}</span>;
-    if (s === "Completed") return <span className="pill info">{s}</span>;
-    if (s === "Issued") return <span className="pill warn">{s}</span>;
-    return <span className="pill">{s || "Open"}</span>;
+    const label = s || "Open";
+    return <span className={"htag " + label}>{label}</span>;
   };
 
   const perPage = 10;
@@ -465,11 +469,11 @@ export default function JobWorkOrder() {
   const paged = rows ? rows.slice((page - 1) * perPage, page * perPage) : [];
 
   return (
-    <div className="page">
+    <>
       <div className="page-head">
-        <div>
+        <div className="grow">
           <h1>Job Work Order</h1>
-          <p className="muted">
+          <p>
             Issue process-wise raw materials to job workers against Production Plans and receive finished output into stock.
           </p>
         </div>
@@ -479,77 +483,89 @@ export default function JobWorkOrder() {
           </button>
           {can("planning", "create") && (
             <button type="button" className="btn tape" onClick={openNew}>
-              <Icon name="plus" size={16} /> New Job Work Order
+              <Icon name="plus" size={17} /> New Job Work Order
             </button>
           )}
         </div>
       </div>
 
-      <div className="card" style={{ padding: 14 }}>
-        <div className="row" style={{ gap: 10, marginBottom: 12 }}>
-          <input
-            type="search"
-            placeholder="Search job order no, plan no, or job worker…"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            style={{ maxWidth: 320 }}
-          />
-          <select value={status} onChange={(e) => setStatus(e.target.value)} style={{ width: 170 }}>
-            <option value="">All Statuses</option>
-            <option value="Open">Open</option>
-            <option value="Issued">Issued</option>
-            <option value="Completed">Completed</option>
-            <option value="Approved">Approved</option>
-          </select>
-        </div>
+      <div className="row" style={{ marginBottom: 12 }}>
+        <input
+          placeholder="Search job order no, plan no, or job worker…"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          style={{ width: 280 }}
+        />
+        <select value={status} onChange={(e) => setStatus(e.target.value)} style={{ width: 160 }}>
+          <option value="">All Statuses</option>
+          <option value="Open">Open</option>
+          <option value="Issued">Issued</option>
+          <option value="Completed">Completed</option>
+          <option value="Approved">Approved</option>
+        </select>
+      </div>
 
+      <div className="tbl-wrap">
         {!rows ? (
-          <Skeleton rows={5} cols={7} />
+          <Skeleton rows={6} />
         ) : !rows.length ? (
-          <Empty title="No job work orders yet" text="Create a Job Work Order from an accepted Production Plan." />
+          <Empty icon="clipboard" title="No job work orders yet">
+            Create a Job Work Order from an accepted Production Plan.
+          </Empty>
         ) : (
-          <>
-            <div className="tbl-wrap">
-              <table className="tbl">
-                <thead>
-                  <tr>
-                    <th>Job Order No</th>
-                    <th>Date</th>
-                    <th>Plan No</th>
-                    <th>Job Worker</th>
-                    <th className="num">Order Qty</th>
-                    <th className="num">Received</th>
-                    <th className="num">Mat Issued / Req</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {paged.map((r) => (
-                    <tr key={r.id} className="click" onClick={() => openOrderDetail(r.id)}>
-                      <td><strong>{r.job_no}</strong></td>
-                      <td>{fdate(r.job_date)}</td>
-                      <td>{r.plan_no}</td>
-                      <td>{r.jobworker_name || "—"}</td>
-                      <td className="num">{qty(r.total_order_qty)}</td>
-                      <td className="num">{qty(r.total_received_qty)}</td>
-                      <td className="num">{qty(r.total_issued_mat)} / {qty(r.total_required_mat)}</td>
-                      <td>{statusBadge(r.status)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <Pagination page={page} total={total} perPage={perPage} onPage={setPage} />
-          </>
+          <table className="tbl">
+            <thead>
+              <tr>
+                <th>Job Order No</th>
+                <th>Date</th>
+                <th>Plan No</th>
+                <th>Job Worker</th>
+                <th className="num">Order Qty</th>
+                <th className="num">Received</th>
+                <th className="num">Mat Issued / Req</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {paged.map((r) => (
+                <tr key={r.id} className="click" onClick={() => openOrderDetail(r.id)}>
+                  <td><strong>{r.job_no}</strong></td>
+                  <td>{fdate(r.job_date)}</td>
+                  <td>{r.plan_no}</td>
+                  <td>{r.jobworker_name || "—"}</td>
+                  <td className="num">{qty(r.total_order_qty)}</td>
+                  <td className="num">{qty(r.total_received_qty)}</td>
+                  <td className="num">{qty(r.total_issued_mat)} / {qty(r.total_required_mat)}</td>
+                  <td>{statusBadge(r.status)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         )}
       </div>
 
+      {rows && rows.length > perPage && (
+        <Pagination page={page} total={total} size={perPage} onChange={setPage} itemName="job work orders" />
+      )}
+
       {/* Create Job Work Order Modal */}
       {showCreate && (
-        <div className="modal-bg" onClick={() => setShowCreate(false)}>
-          <div className="modal lg" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 960, width: "96vw" }}>
+        <div
+          className="veil center"
+          style={{
+            position: "fixed",
+            inset: 0,
+            overflowY: "auto",
+            alignItems: "flex-start",
+            paddingLeft: 250,
+            paddingTop: 24,
+            paddingBottom: 180,
+          }}
+          onClick={() => setShowCreate(false)}
+        >
+          <div className="modal modal-xl" onClick={(e) => e.stopPropagation()} style={{ maxWidth: "calc(100vw - 280px)", height: "auto", maxHeight: "none", overflow: "visible" }}>
             <div className="modal-head">
-              <h3>New Job Work Order</h3>
+              <h2>New Job Work Order</h2>
               <button type="button" className="icon-btn" onClick={() => setShowCreate(false)}>
                 <Icon name="x" size={18} />
               </button>
@@ -736,13 +752,25 @@ export default function JobWorkOrder() {
 
       {/* Job Work Order Detail Modal */}
       {selectedOrder && (
-        <div className="modal-bg" onClick={() => setSelectedOrder(null)}>
-          <div className="modal lg" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 1020, width: "96vw" }}>
+        <div
+          className="veil center"
+          style={{
+            position: "fixed",
+            inset: 0,
+            overflowY: "auto",
+            alignItems: "flex-start",
+            paddingLeft: 250,
+            paddingTop: 24,
+            paddingBottom: 180,
+          }}
+          onClick={() => setSelectedOrder(null)}
+        >
+          <div className="modal modal-xl" onClick={(e) => e.stopPropagation()} style={{ maxWidth: "calc(100vw - 280px)", height: "auto", maxHeight: "none", overflow: "visible" }}>
             <div className="modal-head">
-              <div>
-                <h3 style={{ margin: 0 }}>
+              <div style={{ flex: 1 }}>
+                <h2 style={{ margin: 0 }}>
                   {selectedOrder.job_no} · {selectedOrder.plan_no}
-                </h3>
+                </h2>
                 <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
                   Date: {fdate(selectedOrder.job_date)} · Job Worker: {selectedOrder.jobworker_id__label || "—"}
                 </div>
@@ -905,6 +933,7 @@ export default function JobWorkOrder() {
                                       uom_name: r?.uom_id__label || "",
                                       enable_batch: Boolean(Number(r?.enable_batch)),
                                       batch_no: "",
+                                      qty: "",
                                       avail: null,
                                       reserved_qty: 0,
                                       reservations: [],
@@ -1119,19 +1148,33 @@ export default function JobWorkOrder() {
 
       {/* Pending Material Report Modal */}
       {showReport && (
-        <div className="modal-bg" onClick={() => setShowReport(false)}>
-          <div className="modal lg" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 980, width: "96vw" }}>
+        <div
+          className="veil center"
+          style={{
+            position: "fixed",
+            inset: 0,
+            overflowY: "auto",
+            alignItems: "flex-start",
+            paddingLeft: 250,
+            paddingTop: 24,
+            paddingBottom: 180,
+          }}
+          onClick={() => setShowReport(false)}
+        >
+          <div className="modal modal-xl" onClick={(e) => e.stopPropagation()} style={{ maxWidth: "calc(100vw - 280px)", height: "auto", maxHeight: "none", overflow: "visible" }}>
             <div className="modal-head">
-              <h3>Job Work Pending Material Report</h3>
+              <h2>Job Work Pending Material Report</h2>
               <button type="button" className="icon-btn" onClick={() => setShowReport(false)}>
                 <Icon name="x" size={18} />
               </button>
             </div>
             <div className="modal-body">
               {!reportRows ? (
-                <Skeleton rows={5} cols={7} />
+                <Skeleton rows={5} />
               ) : !reportRows.length ? (
-                <Empty title="No job work material requirements" text="Create a Job Work Order to see material requirements." />
+                <Empty icon="clipboard" title="No job work material requirements">
+                  Create a Job Work Order to see material requirements.
+                </Empty>
               ) : (
                 <div className="tbl-wrap">
                   <table className="tbl">
@@ -1168,7 +1211,7 @@ export default function JobWorkOrder() {
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }
 

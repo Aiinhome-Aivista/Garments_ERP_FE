@@ -797,6 +797,7 @@ export default function Sampling() {
                                       uom_name: r?.uom_id__label || "",
                                       enable_batch: Boolean(Number(r?.enable_batch)),
                                       batch_no: "",
+                                      qty: "",
                                       avail: null,
                                       reserved_qty: 0,
                                       reservations: [],

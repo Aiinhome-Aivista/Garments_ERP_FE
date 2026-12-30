@@ -247,6 +247,7 @@ button[aria-busy="true"] {
   user-select: none;
   transition: opacity .15s ease;
 }
+
 .nav-title:hover {
   opacity: 0.9;
 }
@@ -480,7 +481,8 @@ button[aria-busy="true"] {
 }
 
 /* ---------- controls ---------- */
-label.fld, .fld {
+label.fld,
+.fld {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -488,11 +490,13 @@ label.fld, .fld {
   color: var(--muted);
 }
 
-label.fld .req, .fld .req {
+label.fld .req,
+.fld .req {
   color: var(--red);
 }
 
-label.fld .hint, .fld .hint {
+label.fld .hint,
+.fld .hint {
   font-weight: 500;
   font-size: 12px;
   color: var(--muted);
@@ -762,9 +766,15 @@ textarea {
   background: var(--paper);
 }
 
-.htag.Pending {
+.htag.Pending,
+.htag.Issued {
   background: var(--tape);
   color: var(--denim-950);
+}
+
+.htag.Completed {
+  background: var(--denim-600);
+  color: #fff;
 }
 
 .htag.Approved,
